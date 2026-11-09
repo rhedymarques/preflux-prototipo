@@ -1,0 +1,130 @@
+import type { ReactNode } from "react";
+import {
+  Calendar,
+  CircleAlert,
+  CircleCheck,
+  CreditCard,
+  Package,
+  Sprout,
+  Sun,
+  TrendingDown,
+  TriangleAlert,
+  Users,
+  Banknote,
+  QrCode,
+  Megaphone,
+  Handshake,
+  Scissors,
+  CircleSlash,
+} from "lucide-react";
+import type { OptionId, ReasonIcon, StatusLevel } from "../data/mockData";
+
+export function Card({
+  children,
+  className = "",
+  id,
+  as: Tag = "section",
+  labelledBy,
+}: {
+  children: ReactNode;
+  className?: string;
+  id?: string;
+  as?: "section" | "div" | "article";
+  labelledBy?: string;
+}) {
+  return (
+    <Tag
+      id={id}
+      aria-labelledby={labelledBy}
+      className={`scroll-mt-3 rounded-[20px] border border-line bg-white p-4 shadow-card ${className}`}
+    >
+      {children}
+    </Tag>
+  );
+}
+
+export function Eyebrow({ children, className = "" }: { children: ReactNode; className?: string }) {
+  return (
+    <p
+      className={`text-[11px] font-semibold uppercase tracking-[0.12em] text-primary ${className}`}
+    >
+      {children}
+    </p>
+  );
+}
+
+export function SectionTitle({ id, children }: { id?: string; children: ReactNode }) {
+  return (
+    <h2 id={id} className="mt-1 text-[19px] font-semibold leading-snug tracking-tight text-ink">
+      {children}
+    </h2>
+  );
+}
+
+export const statusStyles: Record<
+  StatusLevel,
+  { label: string; bg: string; text: string; ring: string; Icon: typeof CircleCheck }
+> = {
+  risk: {
+    label: "Risco",
+    bg: "bg-risk-soft",
+    text: "text-risk",
+    ring: "border-risk/20",
+    Icon: TriangleAlert,
+  },
+  attention: {
+    label: "Atenção",
+    bg: "bg-warn-soft",
+    text: "text-warn",
+    ring: "border-warn/20",
+    Icon: CircleAlert,
+  },
+  positive: {
+    label: "Positivo",
+    bg: "bg-ok-soft",
+    text: "text-ok",
+    ring: "border-ok/20",
+    Icon: CircleCheck,
+  },
+};
+
+export function StatusBadge({ level }: { level: StatusLevel }) {
+  const s = statusStyles[level];
+  return (
+    <span
+      className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-semibold ${s.bg} ${s.text} ${s.ring}`}
+    >
+      <s.Icon aria-hidden className="size-3.5" strokeWidth={2.4} />
+      {s.label}
+    </span>
+  );
+}
+
+const reasonIcons: Record<ReasonIcon, typeof Calendar> = {
+  trendDown: TrendingDown,
+  calendar: Calendar,
+  card: CreditCard,
+  package: Package,
+  sprout: Sprout,
+  users: Users,
+  sun: Sun,
+};
+
+export function ReasonGlyph({ icon, className }: { icon: ReasonIcon; className?: string }) {
+  const I = reasonIcons[icon];
+  return <I aria-hidden className={className} />;
+}
+
+const optionIcons: Record<OptionId, typeof Calendar> = {
+  antecipar: Banknote,
+  pixParcelas: QrCode,
+  promocao: Megaphone,
+  fornecedor: Handshake,
+  gastos: Scissors,
+  manter: CircleSlash,
+};
+
+export function OptionGlyph({ id, className }: { id: OptionId; className?: string }) {
+  const I = optionIcons[id];
+  return <I aria-hidden className={className} />;
+}
