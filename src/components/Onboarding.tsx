@@ -5,6 +5,7 @@ import {
   ArrowRight,
   Building2,
   Check,
+  Download,
   FileSpreadsheet,
   HandHeart,
   Link2,
@@ -14,7 +15,13 @@ import {
   Trash2,
   Upload,
 } from "lucide-react";
-import { SEGMENTS, TENURES, buildCustomBusiness, type CustomProfile } from "../lib/customBusiness";
+import {
+  SEGMENTS,
+  TENURES,
+  buildCustomBusiness,
+  segmentDefaults,
+  type CustomProfile,
+} from "../lib/customBusiness";
 import { formatBRL, formatShortDate, parseBRL } from "../lib/format";
 import { summarize } from "../lib/forecast";
 
@@ -52,14 +59,23 @@ export function Onboarding({
   onSkip: () => void;
   initialProfile?: CustomProfile | null;
 }) {
+  const initSeg = initialProfile?.segment ?? "Bar e restaurante";
+  const initDef = segmentDefaults(initSeg);
   const [step, setStep] = useState(1);
-  const [source, setSource] = useState<"connect" | "file" | "assist">("connect");
-  const [name, setName] = useState(initialProfile?.name ?? "");
-  const [segment, setSegment] = useState<CustomProfile["segment"]>(
-    initialProfile?.segment ?? "Bar e restaurante",
+  const [source, setSource] = useState<"connect" | "file" | "assist">(
+    initialProfile?.source ?? "connect",
   );
+  const [sampleFileLoaded, setSampleFileLoaded] = useState<string | null>(null);
+  const [name, setName] = useState(initialProfile?.name ?? "");
+  const [segment, setSegment] = useState<CustomProfile["segment"]>(initSeg);
   const [tenure, setTenure] = useState<CustomProfile["tenure"]>(
     initialProfile?.tenure ?? "Mais de 2 anos",
+  );
+  const [initialBalanceText, setInitialBalanceText] = useState(() =>
+    formatBRL(initialProfile?.initialBalance ?? initDef.initialBalance).replace("R$ ", ""),
+  );
+  const [monthlySalesText, setMonthlySalesText] = useState(() =>
+    formatBRL(initialProfile?.monthlySales ?? initDef.monthlySales).replace("R$ ", ""),
   );
   const [bills, setBills] = useState<BillRow[]>(() => toRows(initialProfile));
   const [skipBills, setSkipBills] = useState(false);
@@ -70,6 +86,9 @@ export function Onboarding({
       name: name.trim(),
       segment,
       tenure,
+      source,
+      initialBalance: parseBRL(initialBalanceText),
+      monthlySales: Math.max(1000, parseBRL(monthlySalesText)),
       bills: skipBills
         ? []
         : bills
@@ -81,8 +100,15 @@ export function Onboarding({
             }))
             .filter((b) => b.amount > 0),
     }),
-    [name, segment, tenure, bills, skipBills],
+    [name, segment, tenure, source, initialBalanceText, monthlySalesText, bills, skipBills],
   );
+
+  const handleSegmentChange = (nextSeg: CustomProfile["segment"]) => {
+    setSegment(nextSeg);
+    const def = segmentDefaults(nextSeg);
+    setInitialBalanceText(formatBRL(def.initialBalance).replace("R$ ", ""));
+    setMonthlySalesText(formatBRL(def.monthlySales).replace("R$ ", ""));
+  };
 
   const next = () => {
     if (step === 2 && !name.trim()) {
@@ -135,16 +161,34 @@ export function Onboarding({
             name={name}
             segment={segment}
             tenure={tenure}
+            initialBalance={initialBalanceText}
+            monthlySales={monthlySalesText}
             nameError={nameError}
             onName={(v) => {
               setName(v);
               if (v.trim()) setNameError(false);
             }}
-            onSegment={setSegment}
+            onSegment={handleSegmentChange}
             onTenure={setTenure}
+            onInitialBalance={setInitialBalanceText}
+            onMonthlySales={setMonthlySalesText}
           />
         )}
-        {step === 3 && <Sources source={source} onChange={setSource} />}
+        {step === 3 && (
+          <Sources
+            source={source}
+            onChange={setSource}
+            sampleFileLoaded={sampleFileLoaded}
+            onLoadSample={(fileName) => {
+              setSampleFileLoaded(fileName);
+              setBills([
+                { id: "aluguel", label: "Aluguel salão", amount: "3.500,00", day: 5 },
+                { id: "fornecedor", label: "Distribuidora e insumos", amount: "6.200,00", day: 10 },
+                { id: "folha", label: "Folha e encargos", amount: "4.800,00", day: 5 },
+              ]);
+            }}
+          />
+        )}
         {step === 4 && (
           <KnownBills
             bills={bills}
@@ -217,19 +261,33 @@ function AboutBusiness({
   name,
   segment,
   tenure,
+  initialBalance,
+  monthlySales,
   nameError,
   onName,
   onSegment,
   onTenure,
+  onInitialBalance,
+  onMonthlySales,
 }: {
   name: string;
   segment: CustomProfile["segment"];
   tenure: CustomProfile["tenure"];
+  initialBalance: string;
+  monthlySales: string;
   nameError: boolean;
   onName: (v: string) => void;
   onSegment: (v: CustomProfile["segment"]) => void;
   onTenure: (v: CustomProfile["tenure"]) => void;
+  onInitialBalance: (v: string) => void;
+  onMonthlySales: (v: string) => void;
 }) {
+  const presets: { label: string; seg: CustomProfile["segment"] }[] = [
+    { label: "Padaria da Ana", seg: "Alimentação" },
+    { label: "Boteco da Vila", seg: "Bar e restaurante" },
+    { label: "Ateliê Sol", seg: "Loja de roupas" },
+  ];
+
   return (
     <div>
       <Header
@@ -237,19 +295,37 @@ function AboutBusiness({
         title="Sobre o seu negócio"
         text="Essas informações ajudam a deixar a previsão mais parecida com a sua realidade."
       />
-      <div className="mt-7 space-y-4">
-        <label className="block text-xs font-semibold text-ink">
-          Nome do negócio
-          <input
-            value={name}
-            autoFocus
-            onChange={(e) => onName(e.target.value)}
-            placeholder="Ex.: Padaria da Ana"
-            aria-invalid={nameError}
-            aria-describedby={nameError ? "nome-erro" : undefined}
-            className={`${inputClass} ${nameError ? "border-risk" : "border-line"}`}
-          />
-        </label>
+      <div className="mt-6 space-y-4">
+        <div>
+          <label className="block text-xs font-semibold text-ink">
+            Nome do negócio
+            <input
+              value={name}
+              autoFocus
+              onChange={(e) => onName(e.target.value)}
+              placeholder="Ex.: Padaria da Ana"
+              aria-invalid={nameError}
+              aria-describedby={nameError ? "nome-erro" : undefined}
+              className={`${inputClass} ${nameError ? "border-risk" : "border-line"}`}
+            />
+          </label>
+          <div className="mt-2 flex flex-wrap items-center gap-1.5">
+            <span className="text-[11px] text-muted">Exemplos rápidos:</span>
+            {presets.map((p) => (
+              <button
+                key={p.label}
+                type="button"
+                onClick={() => {
+                  onName(p.label);
+                  onSegment(p.seg);
+                }}
+                className="rounded-full border border-line bg-surface px-2.5 py-1 text-[11px] font-semibold text-primary hover:bg-surface-2"
+              >
+                {p.label}
+              </button>
+            ))}
+          </div>
+        </div>
         {nameError && (
           <p id="nome-erro" className="-mt-2 text-xs font-semibold text-risk">
             Informe o nome do negócio para continuar.
@@ -279,17 +355,66 @@ function AboutBusiness({
             ))}
           </select>
         </label>
+        <div className="grid grid-cols-2 gap-2.5">
+          <label className="block text-xs font-semibold text-ink">
+            Saldo hoje (R$)
+            <span className="mt-2 flex h-12 items-center rounded-2xl border border-line bg-white px-3 focus-within:border-primary">
+              <span className="text-xs text-muted">R$</span>
+              <input
+                inputMode="decimal"
+                value={initialBalance}
+                onChange={(e) => onInitialBalance(e.target.value.replace(/[^\d.,]/g, ""))}
+                placeholder="4.000,00"
+                className="min-w-0 flex-1 bg-transparent px-1.5 text-sm font-semibold tabular-nums text-ink outline-none"
+              />
+            </span>
+          </label>
+          <label className="block text-xs font-semibold text-ink">
+            Vendas / mês (R$)
+            <span className="mt-2 flex h-12 items-center rounded-2xl border border-line bg-white px-3 focus-within:border-primary">
+              <span className="text-xs text-muted">R$</span>
+              <input
+                inputMode="decimal"
+                value={monthlySales}
+                onChange={(e) => onMonthlySales(e.target.value.replace(/[^\d.,]/g, ""))}
+                placeholder="50.000,00"
+                className="min-w-0 flex-1 bg-transparent px-1.5 text-sm font-semibold tabular-nums text-ink outline-none"
+              />
+            </span>
+          </label>
+        </div>
       </div>
     </div>
   );
 }
 
+function downloadCsvTemplate() {
+  const csv = [
+    "data,descricao,tipo,categoria,forma_pagamento,valor_brl",
+    "2026-09-15,Vendas do dia no Pix,entrada,Vendas,Pix,890.00",
+    "2026-09-15,Vendas no cartao de credito,entrada,Vendas,Credito a vista,1240.00",
+    "2026-09-20,Fornecedor de bebidas,saida,Fornecedor,Boleto,3200.00",
+    "2026-10-05,Aluguel do imovel,saida,Aluguel,Boleto,3500.00",
+  ].join("\n");
+  const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = "modelo-planilha-preflux.csv";
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
 function Sources({
   source,
   onChange,
+  sampleFileLoaded,
+  onLoadSample,
 }: {
   source: string;
   onChange: (value: "connect" | "file" | "assist") => void;
+  sampleFileLoaded: string | null;
+  onLoadSample: (fileName: string) => void;
 }) {
   const cards = [
     {
@@ -323,12 +448,15 @@ function Sources({
       />
       <div className="mt-6 space-y-3">
         {cards.map(({ id, Icon, title, text, tag }) => (
-          <button
+          <div
             key={id}
-            onClick={() => onChange(id)}
             className={`w-full rounded-[20px] border p-4 text-left ${source === id ? "border-primary bg-surface-2 ring-1 ring-primary/20" : "border-line bg-white"}`}
           >
-            <div className="flex items-start gap-3">
+            <button
+              type="button"
+              onClick={() => onChange(id)}
+              className="flex w-full items-start gap-3 text-left"
+            >
               <span
                 className={`grid size-11 shrink-0 place-items-center rounded-xl ${source === id ? "bg-primary text-white" : "bg-surface-3 text-primary"}`}
               >
@@ -342,13 +470,29 @@ function Sources({
                 </span>
               </div>
               {source === id && <Check className="size-5 text-primary" />}
-            </div>
+            </button>
             {id === "file" && source === id && (
-              <span className="mt-3 flex min-h-16 items-center justify-center gap-2 rounded-xl border border-dashed border-primary/40 bg-white text-xs font-semibold text-primary">
-                <Upload className="size-4" /> Escolher arquivo
-              </span>
+              <div className="mt-3 space-y-2 border-t border-line pt-3">
+                <button
+                  type="button"
+                  onClick={() => onLoadSample("caixa_setembro_exemplo.csv")}
+                  className="flex min-h-12 w-full items-center justify-center gap-2 rounded-xl border border-dashed border-primary/40 bg-white px-3 text-xs font-semibold text-primary hover:bg-surface"
+                >
+                  <Upload className="size-4" />
+                  {sampleFileLoaded
+                    ? `Planilha carregada: ${sampleFileLoaded}`
+                    : "Carregar planilha de exemplo (simulado)"}
+                </button>
+                <button
+                  type="button"
+                  onClick={downloadCsvTemplate}
+                  className="flex min-h-10 w-full items-center justify-center gap-1.5 rounded-xl text-xs font-semibold text-primary hover:bg-white/70"
+                >
+                  <Download className="size-3.5" /> Baixar modelo CSV
+                </button>
+              </div>
             )}
-          </button>
+          </div>
         ))}
       </div>
     </div>

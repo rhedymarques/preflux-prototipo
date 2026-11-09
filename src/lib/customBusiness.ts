@@ -35,18 +35,30 @@ export interface CustomProfile {
   name: string;
   segment: (typeof SEGMENTS)[number];
   tenure: (typeof TENURES)[number];
+  initialBalance?: number;
+  monthlySales?: number;
+  source?: "connect" | "file" | "assist";
   bills: CustomBill[];
 }
 
 export const CUSTOM_LABEL = "Meu negócio (criado agora)";
 
-const templateBySegment: Record<CustomProfile["segment"], BaseBusinessId> = {
+export const templateBySegment: Record<CustomProfile["segment"], BaseBusinessId> = {
   "Bar e restaurante": "bar",
   "Loja de roupas": "loja",
   "Mercado de bairro": "mercado",
   Alimentação: "cafe",
   Outro: "cafe",
 };
+
+export function segmentDefaults(segment: CustomProfile["segment"]) {
+  const id = templateBySegment[segment];
+  const tpl = businesses.find((b) => b.id === id)!;
+  return {
+    initialBalance: seriesConfig[id].start,
+    monthlySales: tpl.simulation.monthlySales,
+  };
+}
 
 const sigmaByTenure: Record<CustomProfile["tenure"], number> = {
   "Menos de 6 meses": 1.3,
@@ -56,7 +68,7 @@ const sigmaByTenure: Record<CustomProfile["tenure"], number> = {
 
 /**
  * Monta um negócio a partir do onboarding. O ritmo de vendas vem de negócios parecidos
- * do mesmo segmento; as contas fixas e o vencimento são exatamente os informados.
+ * do mesmo segmento; o saldo inicial, o faturamento mensal e as contas fixas respeitam o informado.
  */
 export function buildCustomBusiness(profile: CustomProfile): {
   business: Business;
@@ -65,9 +77,24 @@ export function buildCustomBusiness(profile: CustomProfile): {
   const templateId = templateBySegment[profile.segment];
   const template = businesses.find((b) => b.id === templateId)!;
   const bills = profile.bills.filter((b) => b.amount > 0);
+  const baseCfg = seriesConfig[templateId];
+  const monthly =
+    profile.monthlySales && profile.monthlySales > 0
+      ? profile.monthlySales
+      : template.simulation.monthlySales;
+  const salesScale = monthly / template.simulation.monthlySales;
+  const startBalance =
+    profile.initialBalance !== undefined && Number.isFinite(profile.initialBalance)
+      ? profile.initialBalance
+      : baseCfg.start;
+
   const params = {
-    ...seriesConfig[templateId],
-    sigma: seriesConfig[templateId].sigma * sigmaByTenure[profile.tenure],
+    ...baseCfg,
+    start: startBalance,
+    dailySales: Math.round(baseCfg.dailySales * salesScale),
+    dailyCost: Math.round(baseCfg.dailyCost * salesScale),
+    sigma: Math.round(baseCfg.sigma * salesScale * sigmaByTenure[profile.tenure]),
+    noise: Math.round(baseCfg.noise * salesScale),
     scheduled: bills.map((b) => ({
       label: b.label,
       dayOfMonth: Math.min(28, Math.max(1, Math.round(b.day))),
@@ -79,7 +106,6 @@ export function buildCustomBusiness(profile: CustomProfile): {
   const level = levelOf(forecast);
   const totalBills = bills.reduce((sum, b) => sum + b.amount, 0);
   const largest = [...bills].sort((a, b) => b.amount - a.amount)[0];
-  const monthly = template.simulation.monthlySales;
   const lowHistory = profile.tenure === "Menos de 6 meses";
   const name = profile.name.trim() || "Meu negócio";
 
@@ -171,6 +197,10 @@ export function buildCustomBusiness(profile: CustomProfile): {
     options,
     suggestion: { optionId: recommended, headline: "", why: whys[recommended] },
     supplierLabel: "fornecedor",
+    simulation: {
+      ...template.simulation,
+      monthlySales: monthly,
+    },
     promotion: {
       ...template.promotion,
       status: promoBlockedReason ? "blocked" : "possible",
@@ -193,3 +223,4 @@ export function buildCustomBusiness(profile: CustomProfile): {
   });
   return { business, data };
 }
+

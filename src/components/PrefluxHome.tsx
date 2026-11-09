@@ -12,6 +12,7 @@ import {
 import {
   OPTION_ORDER,
   getOptionContent,
+  optionDelta,
   type Business,
   type BusinessId,
   type OptionId,
@@ -35,11 +36,13 @@ import { ForecastChart, SCENARIO_COLOR } from "./ForecastChart";
 import { InstallmentSimulator, PixSimulator } from "./Simulators";
 import {
   Card,
+  DiagnosisBadge,
   Eyebrow,
   OptionGlyph,
   ReasonGlyph,
   SectionTitle,
   StatusBadge,
+  SyntheticFooter,
   statusStyles,
 } from "./ui";
 
@@ -54,6 +57,9 @@ interface Props {
   scrollTo: (id: string) => void;
   /** Quantidade de lançamentos e contas pagas pelo usuário já refletidos na curva. */
   userChanges?: number;
+  /** Medida selecionada no detalhe para projetar na curva principal. */
+  activeOptionOverlay?: OptionId | null;
+  onClearOptionOverlay?: () => void;
 }
 
 export function PrefluxHome({
@@ -64,6 +70,8 @@ export function PrefluxHome({
   onOpenOption,
   scrollTo,
   userChanges = 0,
+  activeOptionOverlay = null,
+  onClearOptionOverlay,
 }: Props) {
   const points = useMemo(() => business.forecast.slice(0, horizon), [business, horizon]);
   const sim = business.simulation;
@@ -81,7 +89,23 @@ export function PrefluxHome({
     // Reinicia os testes ao trocar de negócio.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [business.id]);
+  const summary = useMemo(() => summarize(points), [points]);
   const overlay = useMemo(() => {
+    if (activeOptionOverlay) {
+      const opt = business.options.find((o) => o.id === activeOptionOverlay);
+      if (opt && opt.effect !== 0) {
+        const content = getOptionContent(activeOptionOverlay, business);
+        return {
+          values: points.map((p, i) =>
+            Math.round(
+              p.central +
+                optionDelta(activeOptionOverlay, i, opt.effect, summary.minIdx, points.length),
+            ),
+          ),
+          label: `Medida: ${content.title}`,
+        };
+      }
+    }
     if (!activeSim) return null;
     const delta =
       activeSim === "pix"
@@ -95,8 +119,17 @@ export function PrefluxHome({
           ? `Com ${pixDiscount.toLocaleString("pt-BR", { minimumFractionDigits: 1 })}% de desconto no Pix`
           : `Com até ${maxInstallments}× no cartão`,
     };
-  }, [activeSim, sim, pixDiscount, maxInstallments, horizon, points]);
-  const summary = useMemo(() => summarize(points), [points]);
+  }, [
+    activeOptionOverlay,
+    business,
+    summary.minIdx,
+    activeSim,
+    sim,
+    pixDiscount,
+    maxInstallments,
+    horizon,
+    points,
+  ]);
   const status = statusStyles[business.status.level];
   const suggested = business.options.find((o) => o.id === business.suggestion.optionId)!;
 
@@ -205,7 +238,10 @@ export function PrefluxHome({
         {overlay && (
           <button
             type="button"
-            onClick={() => setActiveSim(null)}
+            onClick={() => {
+              setActiveSim(null);
+              onClearOptionOverlay?.();
+            }}
             className="mt-2 inline-flex min-h-11 items-center rounded-full border border-line px-3 text-xs font-semibold text-primary hover:bg-surface-2"
           >
             Ocultar simulação do gráfico
@@ -244,6 +280,11 @@ export function PrefluxHome({
             </p>
           </div>
         </div>
+        <DiagnosisBadge
+          templateId={business.templateId}
+          level={business.status.level}
+          lowHistory={business.lowHistory}
+        />
         <dl className="mt-4 grid grid-cols-3 gap-2">
           <Indicator
             label={`Saldo ao fim de ${horizon} dias`}
@@ -427,6 +468,7 @@ export function PrefluxHome({
         horizon={horizon}
         discount={pixDiscount}
         onDiscountChange={(v) => {
+          onClearOptionOverlay?.();
           setPixDiscount(v);
           setActiveSim("pix");
         }}
@@ -436,6 +478,7 @@ export function PrefluxHome({
         horizon={horizon}
         maxInstallments={maxInstallments}
         onMaxChange={(v) => {
+          onClearOptionOverlay?.();
           setMaxInstallments(v);
           setActiveSim("parcelas");
         }}
@@ -445,9 +488,7 @@ export function PrefluxHome({
       <MethodAccordion />
 
       {/* 12. Rodapé */}
-      <footer className="px-2 pt-2 text-center text-xs leading-relaxed text-muted">
-        Demonstração com dados sintéticos. Nenhuma ação financeira é executada ou contratada.
-      </footer>
+      <SyntheticFooter />
     </div>
   );
 }

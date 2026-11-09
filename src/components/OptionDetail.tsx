@@ -2,6 +2,7 @@ import { useMemo, useState, type ReactNode } from "react";
 import {
   ArrowLeft,
   CircleCheck,
+  LineChart,
   Megaphone,
   RefreshCw,
   Square,
@@ -13,11 +14,15 @@ import { getOptionContent, optionDelta, type Business, type OptionId } from "../
 import { formatBRL, formatShortDate, formatSignedBRL } from "../lib/format";
 import { summarize } from "../lib/forecast";
 import { CompareChart } from "./CompareChart";
-import { Card, Eyebrow, OptionGlyph } from "./ui";
+import { Card, Eyebrow, OptionGlyph, SyntheticFooter } from "./ui";
+import type { Horizon } from "./PrefluxHome";
 
 interface Props {
   business: Business;
   optionId: OptionId;
+  horizon?: Horizon;
+  onHorizonChange?: (h: Horizon) => void;
+  onSimulateOnMain?: (id: OptionId) => void;
   onBack: () => void;
   onTestOther: () => void;
 }
@@ -46,26 +51,38 @@ function BulletList({ items }: { items: string[] }) {
   );
 }
 
-export function OptionDetail({ business, optionId, onBack, onTestOther }: Props) {
+export function OptionDetail({
+  business,
+  optionId,
+  horizon = 60,
+  onHorizonChange,
+  onSimulateOnMain,
+  onBack,
+  onTestOther,
+}: Props) {
   const option = business.options.find((o) => o.id === optionId)!;
   const content = getOptionContent(optionId, business);
   const [checked, setChecked] = useState<Record<number, boolean>>({});
 
   const chart = useMemo(() => {
-    const f = business.forecast;
+    const f = business.forecast.slice(0, horizon);
     const { minIdx } = summarize(f);
     const before = f.map((p) => p.central);
     const after = f.map((p, i) =>
       Math.round(p.central + optionDelta(optionId, i, option.effect, minIdx, f.length)),
     );
     return { dates: f.map((p) => p.date), before, after, minIdx };
-  }, [business, optionId, option.effect]);
+  }, [business, optionId, option.effect, horizon]);
 
   const minBefore = Math.min(...chart.before);
   const minAfter = Math.min(...chart.after);
   const doneCount = Object.values(checked).filter(Boolean).length;
   const promoBlocked = optionId === "promocao" && business.promotion.status === "blocked";
   const why = promoBlocked ? business.promotion.blockedReason : option.why;
+
+  // Cálculo do dimensionamento da antecipação parcial quando aplicável
+  const grossToAdvance = option.effect > 0 ? Math.round(option.effect / 0.98) : 0;
+  const advanceFee = Math.max(0, grossToAdvance - option.effect);
 
   return (
     <div className="space-y-4 px-4 pb-8 pt-3">
@@ -173,10 +190,35 @@ export function OptionDetail({ business, optionId, onBack, onTestOther }: Props)
       )}
 
       {optionId === "antecipar" && (
-        <p className="rounded-[20px] border border-primary/20 bg-surface-2 p-4 text-[13px] leading-relaxed text-ink">
-          <span className="font-semibold">Importante:</span> O Preflux não antecipa valores. Esta
-          simulação ajuda você a comparar antes de falar com a sua maquininha ou o seu banco.
-        </p>
+        <div className="space-y-3 rounded-[20px] border border-primary/20 bg-surface-2 p-4 text-[13px] leading-relaxed text-ink">
+          <p>
+            <span className="font-semibold">Importante:</span> O Preflux não antecipa valores nem
+            cobra comissão. Esta simulação dimensiona apenas o necessário para cobrir a janela de
+            aperto antes de você consultar sua maquininha ou seu banco.
+          </p>
+          {option.effect > 0 && (
+            <dl className="grid grid-cols-3 gap-2 pt-1">
+              <div className="rounded-xl bg-white p-2.5">
+                <dt className="text-[10px] text-muted">Valor bruto</dt>
+                <dd className="mt-1 text-xs font-bold tabular-nums text-ink">
+                  {formatBRL(grossToAdvance)}
+                </dd>
+              </div>
+              <div className="rounded-xl bg-white p-2.5">
+                <dt className="text-[10px] text-muted">Taxa est. (~2%)</dt>
+                <dd className="mt-1 text-xs font-bold tabular-nums text-warn">
+                  − {formatBRL(advanceFee)}
+                </dd>
+              </div>
+              <div className="rounded-xl bg-white p-2.5">
+                <dt className="text-[10px] text-muted">Líquido hoje</dt>
+                <dd className="mt-1 text-xs font-bold tabular-nums text-ok">
+                  + {formatBRL(option.effect)}
+                </dd>
+              </div>
+            </dl>
+          )}
+        </div>
       )}
 
       <Block id="como-funciona" title="Como funciona">
@@ -193,13 +235,39 @@ export function OptionDetail({ business, optionId, onBack, onTestOther }: Props)
       </Block>
 
       <Block id="como-muda" title="Como o caixa pode mudar">
-        <p className="text-xs font-medium text-muted">Antes e depois · hipótese de 60 dias</p>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="text-xs font-medium text-muted">
+            Antes e depois · hipótese de {horizon} dias
+          </p>
+          {onHorizonChange && (
+            <div
+              role="radiogroup"
+              aria-label="Período do gráfico comparativo"
+              className="inline-flex rounded-full bg-surface-3/70 p-0.5"
+            >
+              {([30, 60] as const).map((h) => (
+                <button
+                  key={h}
+                  type="button"
+                  role="radio"
+                  aria-checked={horizon === h}
+                  onClick={() => onHorizonChange(h)}
+                  className={`h-7 rounded-full px-2.5 text-[11px] font-semibold transition ${
+                    horizon === h ? "bg-white text-primary shadow-sm" : "text-muted hover:text-ink"
+                  }`}
+                >
+                  {h}d
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
         <div className="mt-2">
           <CompareChart
             dates={chart.dates}
             before={chart.before}
             after={chart.after}
-            label={`Gráfico comparando o saldo de ${business.name} em 60 dias. Sem a medida, menor saldo de ${formatBRL(
+            label={`Gráfico comparando o saldo de ${business.name} em ${horizon} dias. Sem a medida, menor saldo de ${formatBRL(
               minBefore,
             )}. Com a medida, menor saldo de ${formatBRL(minAfter)}.`}
           />
@@ -210,6 +278,16 @@ export function OptionDetail({ business, optionId, onBack, onTestOther }: Props)
           para{" "}
           <span className="font-semibold text-ink">{formatBRL(chart.after[chart.minIdx])}</span>.
         </p>
+        {option.effect !== 0 && onSimulateOnMain && (
+          <button
+            type="button"
+            onClick={() => onSimulateOnMain(optionId)}
+            className="mt-3 flex min-h-11 w-full items-center justify-center gap-2 rounded-xl border border-primary/30 bg-surface-2 px-3 py-2 text-xs font-semibold text-primary transition hover:bg-surface-3"
+          >
+            <LineChart aria-hidden className="size-4" />
+            Projetar esta medida no gráfico principal (com faixa de incerteza)
+          </button>
+        )}
       </Block>
 
       <Block id="depois" title="O que muda depois">
@@ -267,9 +345,7 @@ export function OptionDetail({ business, optionId, onBack, onTestOther }: Props)
         Teste outra condição
       </button>
 
-      <p className="px-2 text-center text-xs leading-relaxed text-muted">
-        Demonstração com dados sintéticos. Nenhuma ação financeira é executada ou contratada.
-      </p>
+      <SyntheticFooter />
     </div>
   );
 }

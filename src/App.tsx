@@ -47,19 +47,38 @@ import { PrefluxBrand, PrefluxIcon } from "./components/PrefluxBrand";
 type Tab = "inicio" | "vendas" | "caixa" | "preflux";
 type DemoScreen = "onboarding" | Tab;
 
+function loadJSON<T>(key: string, fallback: T): T {
+  if (typeof window === "undefined") return fallback;
+  try {
+    const raw = localStorage.getItem(key);
+    return raw ? (JSON.parse(raw) as T) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
 export default function App() {
-  const [businessId, setBusinessId] = useState<BusinessId>("bar");
+  const [customProfile, setCustomProfile] = useState<CustomProfile | null>(() =>
+    loadJSON<CustomProfile | null>("preflux-custom-profile", null),
+  );
+  const [businessId, setBusinessId] = useState<BusinessId>(() =>
+    loadJSON<CustomProfile | null>("preflux-custom-profile", null) ? "custom" : "bar",
+  );
   const [horizon, setHorizon] = useState<Horizon>(60);
   const [tab, setTab] = useState<Tab>("inicio");
   const [detail, setDetail] = useState<OptionId | null>(null);
+  const [activeOptionOverlay, setActiveOptionOverlay] = useState<OptionId | null>(null);
   const [profileOpen, setProfileOpen] = useState(false);
   const [onboarding, setOnboarding] = useState(
     () => typeof window !== "undefined" && localStorage.getItem("preflux-onboarding") !== "done",
   );
   const [onboardingKey, setOnboardingKey] = useState(0);
-  const [customProfile, setCustomProfile] = useState<CustomProfile | null>(null);
-  const [entries, setEntries] = useState<LedgerEntry[]>([]);
-  const [paid, setPaid] = useState<PaidRecord[]>([]);
+  const [entries, setEntries] = useState<LedgerEntry[]>(() =>
+    loadJSON<LedgerEntry[]>("preflux-entries", []),
+  );
+  const [paid, setPaid] = useState<PaidRecord[]>(() =>
+    loadJSON<PaidRecord[]>("preflux-paid", []),
+  );
   const [cashOpenRequest, setCashOpenRequest] = useState(0);
   const [cashPreset, setCashPreset] = useState<EntryPreset>("entry");
   const [toast, setToast] = useState<{ title: string; detail: string } | null>(null);
@@ -69,6 +88,35 @@ export default function App() {
   const [pendingScroll, setPendingScroll] = useState<string | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const homeScroll = useRef(0);
+  const prevViewKey = useRef<string>("inicio");
+
+  useEffect(() => {
+    try {
+      if (customProfile) {
+        localStorage.setItem("preflux-custom-profile", JSON.stringify(customProfile));
+      } else {
+        localStorage.removeItem("preflux-custom-profile");
+      }
+    } catch {
+      // Ignora indisponibilidade de storage
+    }
+  }, [customProfile]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem("preflux-entries", JSON.stringify(entries));
+    } catch {
+      // Ignora indisponibilidade de storage
+    }
+  }, [entries]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem("preflux-paid", JSON.stringify(paid));
+    } catch {
+      // Ignora indisponibilidade de storage
+    }
+  }, [paid]);
 
   const custom = useMemo(
     () => (customProfile ? buildCustomBusiness(customProfile) : null),
@@ -98,11 +146,14 @@ export default function App() {
         ? `detail-${detail}`
         : "home";
 
-  // Ao trocar de tela: detalhe começa no topo; voltar para a tela principal restaura a rolagem.
+  // Ao trocar de tela: só restaura rolagem ao voltar de um detalhe (detail-*) para Previsão (home).
   useLayoutEffect(() => {
     const el = scrollRef.current;
     if (!el) return;
-    el.scrollTop = viewKey === "home" ? homeScroll.current : 0;
+    const returningFromDetail =
+      viewKey === "home" && prevViewKey.current.startsWith("detail-");
+    el.scrollTop = returningFromDetail ? homeScroll.current : 0;
+    prevViewKey.current = viewKey;
   }, [viewKey]);
 
   useEffect(() => {
@@ -123,9 +174,23 @@ export default function App() {
     setDetail(id);
   };
 
+  const simulateOptionOnMain = (id: OptionId) => {
+    setActiveOptionOverlay(id);
+    homeScroll.current = 0;
+    setDetail(null);
+    setTab("preflux");
+    setPendingScroll("previsao");
+  };
+
   const toggleNotification = () => {
     setNotifOpen((v) => !v);
     setUnread(false);
+  };
+
+  const showToast = (title: string, detail: string) => {
+    setToast({ title, detail });
+    window.clearTimeout(toastTimer.current);
+    toastTimer.current = window.setTimeout(() => setToast(null), 7000);
   };
 
   const showImpact = (
@@ -141,15 +206,13 @@ export default function App() {
       Math.round(before) === Math.round(after)
         ? `Saldo hoje: ${formatBRL(data.currentBalance)} → ${formatBRL(next.data.currentBalance)}`
         : `Menor saldo previsto: ${formatBRL(before)} → ${formatBRL(after)}`;
-    setToast({ title, detail: extra ? `${extra} · ${detail}` : detail });
-    window.clearTimeout(toastTimer.current);
-    toastTimer.current = window.setTimeout(() => setToast(null), 7000);
+    showToast(title, extra ? `${extra} · ${detail}` : detail);
   };
 
   const saveEntry = (draft: LedgerDraft) => {
     const entry: LedgerEntry = { ...draft, id: `${businessId}-manual-${Date.now()}`, businessId };
     const nextEntries = [entry, ...entries];
-    const arrivals = entryArrivals(draft);
+    const arrivals = entryArrivals(draft, business.templateId);
     const later = arrivals.find((a) => a.date > START_DATE);
     const extra = draft.future
       ? `Vence em ${formatShortDate(draft.dueDate!)}`
@@ -160,10 +223,47 @@ export default function App() {
     showImpact("Lançamento salvo · Previsão atualizada", nextEntries, paid, extra);
   };
 
+  const deleteEntry = (id: string) => {
+    const nextEntries = entries.filter((e) => e.id !== id);
+    setEntries(nextEntries);
+    showImpact("Lançamento removido · Previsão atualizada", nextEntries, paid);
+  };
+
   const markPaid = (payable: Payable) => {
     const nextPaid = [...paid, { payableId: payable.id, businessId, paidDate: START_DATE }];
     setPaid(nextPaid);
     showImpact(`${payable.description} paga · Previsão atualizada`, entries, nextPaid);
+  };
+
+  const unmarkPaid = (payableId: string) => {
+    const nextPaid = paid.filter(
+      (r) => !(r.payableId === payableId && r.businessId === businessId),
+    );
+    setPaid(nextPaid);
+    showImpact("Pagamento desfeito · Previsão atualizada", entries, nextPaid);
+  };
+
+  const updateBusinessProfile = (nextProfile: CustomProfile) => {
+    setCustomProfile(nextProfile);
+    setBusinessId("custom");
+    showToast(
+      `Negócio atualizado: ${nextProfile.name}`,
+      `${nextProfile.segment} · Previsão recalculada com os novos parâmetros.`,
+    );
+  };
+
+  const resetAllData = () => {
+    setEntries([]);
+    setPaid([]);
+    setCustomProfile(null);
+    setActiveOptionOverlay(null);
+    setBusinessId("bar");
+    setProfileOpen(false);
+    setDetail(null);
+    showToast(
+      "Demonstração restaurada",
+      "Lançamentos manuais, contas pagas e perfil personalizado foram limpos.",
+    );
   };
 
   const viewImpact = () => {
@@ -199,6 +299,7 @@ export default function App() {
       return;
     }
     setOnboarding(false);
+    homeScroll.current = 0;
     setTab(screen);
   };
 
@@ -207,6 +308,7 @@ export default function App() {
     business.status.level === "positive"
       ? "Seu caixa segue saudável nos próximos 60 dias. Veja sugestões para o negócio."
       : `Seu caixa pode ficar apertado perto de ${tightDate}. Veja o que fazer.`;
+  const hasUserModifications = entries.length > 0 || paid.length > 0 || customProfile !== null;
 
   return (
     <BusinessListContext.Provider value={allBusinesses}>
@@ -216,8 +318,13 @@ export default function App() {
             activeScreen={onboarding ? "onboarding" : tab}
             businessId={businessId}
             businessOptions={allBusinesses}
+            hasUserModifications={hasUserModifications}
             onScreenChange={openDemoScreen}
-            onBusinessChange={setBusinessId}
+            onBusinessChange={(id) => {
+              setActiveOptionOverlay(null);
+              setBusinessId(id);
+            }}
+            onResetDemo={resetAllData}
           />
 
           <div className="flex w-full flex-col items-center sm:w-auto">
@@ -305,7 +412,15 @@ export default function App() {
                     >
                       <div key={viewKey} className="view-in">
                         {profileOpen ? (
-                          <ProfileScreen business={business} onBack={() => setProfileOpen(false)} />
+                          <ProfileScreen
+                            business={business}
+                            data={data}
+                            customProfile={customProfile}
+                            onBack={() => setProfileOpen(false)}
+                            onUpdateProfile={updateBusinessProfile}
+                            onResetData={resetAllData}
+                            onLogout={() => openDemoScreen("onboarding")}
+                          />
                         ) : tab === "inicio" ? (
                           <DashboardScreen
                             business={business}
@@ -328,6 +443,8 @@ export default function App() {
                             onBusinessChange={setBusinessId}
                             onSave={saveEntry}
                             onMarkPaid={markPaid}
+                            onDeleteEntry={deleteEntry}
+                            onUnmarkPaid={unmarkPaid}
                             openRequest={cashOpenRequest}
                             preset={cashPreset}
                           />
@@ -335,18 +452,26 @@ export default function App() {
                           <OptionDetail
                             business={business}
                             optionId={detail}
+                            horizon={horizon}
+                            onHorizonChange={setHorizon}
+                            onSimulateOnMain={simulateOptionOnMain}
                             onBack={() => setDetail(null)}
                             onTestOther={() => scrollTo("teste-pix")}
                           />
                         ) : (
                           <PrefluxHome
                             business={business}
-                            onBusinessChange={setBusinessId}
+                            onBusinessChange={(id) => {
+                              setActiveOptionOverlay(null);
+                              setBusinessId(id);
+                            }}
                             horizon={horizon}
                             onHorizonChange={setHorizon}
                             onOpenOption={openOption}
                             scrollTo={scrollTo}
                             userChanges={effective.changes}
+                            activeOptionOverlay={activeOptionOverlay}
+                            onClearOptionOverlay={() => setActiveOptionOverlay(null)}
                           />
                         )}
                       </div>
@@ -357,8 +482,7 @@ export default function App() {
                         tab={tab}
                         onChange={(t) => {
                           if (t === "preflux" && tab === "preflux" && detail) setDetail(null);
-                          if (tab === "preflux" && !detail && t !== "preflux")
-                            homeScroll.current = scrollRef.current?.scrollTop ?? 0;
+                          homeScroll.current = 0;
                           setTab(t);
                         }}
                       />
@@ -400,9 +524,9 @@ export default function App() {
               </div>
             </div>
 
-            <p className="mt-4 px-6 pb-8 text-center text-[11px] leading-5 text-muted sm:whitespace-nowrap sm:px-0 sm:pb-4">
+            <p className="mt-4 max-w-md px-6 pb-8 text-center text-[11px] leading-5 text-muted sm:max-w-none sm:px-0 sm:pb-4">
               Startup independente · UFSCar Labs — Rhédy Marques · Christian Hugo Cavalcante dos
-              Santos
+              Santos · Otávio Martinez · Matheus Oliveira
             </p>
           </div>
         </div>
@@ -415,14 +539,18 @@ function BrandPanel({
   activeScreen,
   businessId,
   businessOptions,
+  hasUserModifications,
   onScreenChange,
   onBusinessChange,
+  onResetDemo,
 }: {
   activeScreen: DemoScreen;
   businessId: BusinessId;
   businessOptions: Business[];
+  hasUserModifications: boolean;
   onScreenChange: (screen: DemoScreen) => void;
   onBusinessChange: (id: BusinessId) => void;
+  onResetDemo: () => void;
 }) {
   const screens: { id: DemoScreen; label: string }[] = [
     { id: "onboarding", label: "Onboarding" },
@@ -472,12 +600,23 @@ function BrandPanel({
         aria-labelledby="demo-shortcuts-title"
         className="mt-4 rounded-[20px] border border-line bg-white p-3.5 shadow-card"
       >
-        <h2
-          id="demo-shortcuts-title"
-          className="text-[11px] font-semibold uppercase tracking-[0.12em] text-primary"
-        >
-          Atalhos da demonstração
-        </h2>
+        <div className="flex items-center justify-between gap-2">
+          <h2
+            id="demo-shortcuts-title"
+            className="text-[11px] font-semibold uppercase tracking-[0.12em] text-primary"
+          >
+            Atalhos da demonstração
+          </h2>
+          {hasUserModifications && (
+            <button
+              type="button"
+              onClick={onResetDemo}
+              className="rounded-full bg-surface-2 px-2.5 py-1 text-[10px] font-semibold text-primary hover:bg-surface-3"
+            >
+              Restaurar início
+            </button>
+          )}
+        </div>
         <div className="mt-3 grid grid-cols-5 gap-1 rounded-2xl bg-surface-2 p-1">
           {screens.map((screen) => {
             const active = activeScreen === screen.id;

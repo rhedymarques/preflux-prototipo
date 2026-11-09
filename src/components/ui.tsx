@@ -128,3 +128,39 @@ export function OptionGlyph({ id, className }: { id: OptionId; className?: strin
   const I = optionIcons[id];
   return <I aria-hidden className={className} />;
 }
+
+export function DiagnosisBadge({
+  templateId,
+  level,
+  lowHistory,
+}: {
+  templateId: string;
+  level: StatusLevel;
+  lowHistory?: boolean;
+}) {
+  const label = lowHistory
+    ? "Diagnóstico: pouco histórico · incerteza alta"
+    : level === "positive"
+      ? templateId === "loja"
+        ? "Diagnóstico: caixa saudável · capital em estoque"
+        : "Diagnóstico: fluxo positivo no período"
+      : templateId === "mercado"
+        ? "Diagnóstico: saída concentrada e margem curta"
+        : "Diagnóstico: descasamento de prazo (timing)";
+
+  return (
+    <span className="inline-flex items-center gap-1.5 rounded-full bg-surface-2 px-2.5 py-1 text-[11px] font-semibold text-primary-strong">
+      <span aria-hidden className="size-1.5 rounded-full bg-primary" />
+      {label}
+    </span>
+  );
+}
+
+export function SyntheticFooter({ className = "" }: { className?: string }) {
+  return (
+    <footer className={`px-2 pt-2 text-center text-xs leading-relaxed text-muted ${className}`}>
+      Demonstração com dados sintéticos. Nenhuma ação financeira é executada ou contratada.
+    </footer>
+  );
+}
+

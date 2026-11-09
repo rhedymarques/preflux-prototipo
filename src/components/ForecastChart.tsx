@@ -83,7 +83,6 @@ export function ForecastChart({
   };
 
   const ap = active !== null ? points[active] : null;
-  const tipLeft = active !== null ? Math.min(Math.max(x(active) - 78, 4), width - 160) : 0;
   const tipAbove = ap ? y(ap.upper) > 70 : true;
 
   const scenarioEnd = scenario?.[scenario.length - 1];
@@ -182,15 +181,49 @@ export function ForecastChart({
           />
         )}
 
-        {/* Dia mais apertado */}
-        <circle
-          cx={x(summary.minIdx)}
-          cy={y(summary.min.central)}
-          r={5}
-          fill="#fff"
-          stroke="#C2410C"
-          strokeWidth={2.5}
-        />
+        {/* Dia mais apertado (ponto + rótulo discreto diretamente na curva) */}
+        <g pointerEvents="none">
+          <circle
+            cx={x(summary.minIdx)}
+            cy={y(summary.min.central)}
+            r={5}
+            fill="#fff"
+            stroke="#C2410C"
+            strokeWidth={2.5}
+          />
+          {active === null && HEIGHT >= 180 && (
+            <g
+              transform={`translate(${Math.min(
+                Math.max(x(summary.minIdx), PAD.left + 58),
+                width - PAD.right - 58,
+              ).toFixed(1)}, ${(
+                y(summary.min.central) + (y(summary.min.central) > HEIGHT - PAD.bottom - 28 ? -14 : 18)
+              ).toFixed(1)})`}
+            >
+              <rect
+                x={-56}
+                y={-10}
+                width={112}
+                height={18}
+                rx={9}
+                fill={summary.min.central < 0 ? "#FDEEEC" : "#FFF4E5"}
+                stroke={summary.min.central < 0 ? "#B42318" : "#C2410C"}
+                strokeOpacity={0.35}
+              />
+              <text
+                x={0}
+                y={2.5}
+                textAnchor="middle"
+                className={`text-[9.5px] font-semibold tabular-nums ${
+                  summary.min.central < 0 ? "fill-risk" : "fill-warn"
+                }`}
+              >
+                {summary.min.central < 0 ? "Dia crítico" : "Mais apertado"} ·{" "}
+                {formatShortDate(summary.min.date)}
+              </text>
+            </g>
+          )}
+        </g>
 
         {xTicks.map((i) => (
           <text
@@ -222,25 +255,45 @@ export function ForecastChart({
               stroke="#fff"
               strokeWidth={2}
             />
+            {scenario && (
+              <circle
+                cx={x(active)}
+                cy={y(scenario[active])}
+                r={4.5}
+                fill={SCENARIO_COLOR}
+                stroke="#fff"
+                strokeWidth={1.75}
+              />
+            )}
           </g>
         )}
       </svg>
 
-      {ap && (
+      {ap && active !== null && (
         <div
-          className="pointer-events-none absolute z-10 w-[156px] rounded-xl border border-line bg-white/95 px-3 py-2 shadow-lg backdrop-blur"
-          style={{ left: tipLeft, top: tipAbove ? 2 : Math.max(HEIGHT - (scenario ? 116 : 96), 2) }}
+          className="pointer-events-none absolute z-10 w-[184px] rounded-xl border border-line bg-white/95 px-3 py-2 shadow-lg backdrop-blur"
+          style={{
+            left: Math.min(Math.max(x(active) - 92, 4), Math.max(width - 188, 4)),
+            top: tipAbove ? 2 : Math.max(HEIGHT - (scenario ? 124 : 104), 2),
+          }}
         >
-          <p className="text-[11px] font-medium text-muted">{formatDayLabel(ap.date)}</p>
+          <div className="flex items-center justify-between gap-1">
+            <p className="text-[11px] font-semibold text-muted">{formatDayLabel(ap.date)}</p>
+            {active === summary.minIdx && (
+              <span className="rounded-full bg-warn-soft px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide text-warn">
+                Mais apertado
+              </span>
+            )}
+          </div>
           <p
-            className={`text-sm font-semibold tabular-nums ${ap.central < 0 ? "text-risk" : "text-ink"}`}
+            className={`mt-0.5 text-xs font-semibold tabular-nums ${ap.central < 0 ? "text-risk" : "text-ink"}`}
           >
-            {formatBRL(ap.central)}
+            Caminho central: <span className="text-[13px] font-bold">{formatBRL(ap.central)}</span>
           </p>
-          <p className="mt-0.5 text-[10px] leading-tight text-muted tabular-nums">
-            Variação: {formatAxisBRL(ap.lower)} a {formatAxisBRL(ap.upper)}
+          <p className="mt-0.5 text-[10px] leading-snug text-muted tabular-nums">
+            Faixa provável: de {formatAxisBRL(ap.lower)} a {formatAxisBRL(ap.upper)}
           </p>
-          {scenario && active !== null && (
+          {scenario && (
             <p className="mt-1 border-t border-line pt-1 text-[11px] font-semibold tabular-nums text-accent-strong">
               Com o ajuste: {formatBRL(scenario[active])}
             </p>
@@ -250,7 +303,7 @@ export function ForecastChart({
 
       <p id={descId} className="sr-only" aria-live="polite">
         {ap
-          ? `${formatDayLabel(ap.date)}: saldo previsto ${formatBRL(ap.central)}, variação possível de ${formatBRL(
+          ? `${formatDayLabel(ap.date)}: caminho central ${formatBRL(ap.central)}, faixa provável de ${formatBRL(
               ap.lower,
             )} a ${formatBRL(ap.upper)}.${
               scenario && active !== null ? ` Com o ajuste: ${formatBRL(scenario[active])}.` : ""

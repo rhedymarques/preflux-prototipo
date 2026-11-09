@@ -1,7 +1,9 @@
 import {
   FORECAST_DAYS,
   START_DATE,
+  deliveryPlans,
   isoAddDays,
+  type BaseBusinessId,
   type Business,
   type BusinessId,
   type CashTransaction,
@@ -12,7 +14,14 @@ import { genericStatus, levelOf } from "./forecast";
 import { formatShortDate } from "./format";
 
 export type EntryKind = "in" | "out";
-export const IN_PAYMENTS = ["Pix", "Débito", "Crédito à vista", "Crédito parcelado", "Dinheiro"];
+export const IN_PAYMENTS = [
+  "Pix",
+  "Débito",
+  "Crédito à vista",
+  "Crédito parcelado",
+  "Delivery (app)",
+  "Dinheiro",
+];
 export const OUT_PAYMENTS = ["Pix", "Boleto", "Débito", "Dinheiro"];
 export const IN_CATEGORIES = ["Vendas", "Serviços", "Outras entradas"];
 export const OUT_CATEGORIES = [
@@ -63,8 +72,19 @@ export const dayIndex = (iso: string) =>
 const maxDate = (a: string, b: string) => (a > b ? a : b);
 
 /** Datas em que o dinheiro de um lançamento chega (ou sai) do caixa. */
-export function entryArrivals(e: LedgerDraft) {
+export function entryArrivals(e: LedgerDraft, templateId: BaseBusinessId = "bar") {
   if (e.kind === "out") return e.future ? [] : [{ date: e.date, amount: -e.amount, part: "" }];
+  if (e.payment === "Delivery (app)") {
+    const plan = deliveryPlans[templateId] ?? { lagDays: 7 as const, fee: 0.18 };
+    const net = Math.round(e.amount * (1 - plan.fee) * 100) / 100;
+    return [
+      {
+        date: isoAddDays(e.date, plan.lagDays),
+        amount: net,
+        part: ` · repasse D+${plan.lagDays} (líquido de ${Math.round(plan.fee * 100)}%)`,
+      },
+    ];
+  }
   if (e.payment === "Crédito parcelado") {
     const n = Math.max(2, e.installments);
     const parcel = Math.floor((e.amount / n) * 100) / 100;
@@ -105,7 +125,7 @@ export function applyLedger(
   const receivables = [...data.receivables];
 
   own.forEach((e) => {
-    const arrivals = entryArrivals(e);
+    const arrivals = entryArrivals(e, business.templateId);
     arrivals.forEach((a) => events.push({ date: a.date, amount: a.amount, actual: true }));
     if (e.kind === "in")
       arrivals

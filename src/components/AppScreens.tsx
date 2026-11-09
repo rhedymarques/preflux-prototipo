@@ -3,19 +3,22 @@ import {
   ArrowDownLeft,
   ArrowRight,
   ArrowUpRight,
+  Banknote,
+  Bike,
   CalendarDays,
   ChevronLeft,
   ChevronRight,
-  CircleAlert,
+  CircleCheck,
   Clock3,
   CreditCard,
-  Banknote,
-  Bike,
   Plus,
   QrCode,
   ReceiptText,
+  RotateCcw,
   ShoppingBag,
+  Trash2,
   TrendingUp,
+  TriangleAlert,
   WalletCards,
   X,
   type LucideIcon,
@@ -23,6 +26,7 @@ import {
 import {
   START_DATE,
   isoAddDays,
+  type BaseBusinessId,
   type Business,
   type BusinessId,
   type CashTransaction,
@@ -50,7 +54,15 @@ import {
   type LedgerDraft,
 } from "../lib/ledger";
 import { BusinessSelect } from "./BusinessSelect";
-import { Card, Eyebrow, SectionTitle } from "./ui";
+import {
+  Card,
+  DiagnosisBadge,
+  Eyebrow,
+  SectionTitle,
+  StatusBadge,
+  SyntheticFooter,
+  statusStyles,
+} from "./ui";
 
 const dateBR = formatShortDate;
 
@@ -80,17 +92,26 @@ const statusLabels: Record<Payable["status"], string> = {
 };
 
 const statusTone: Record<Payable["status"], string> = {
-  overdue: "bg-risk-soft text-risk",
-  today: "bg-warn-soft text-warn",
-  upcoming: "bg-surface-2 text-primary-strong",
-  paid: "bg-ok-soft text-ok",
+  overdue: "bg-risk-soft text-risk ring-1 ring-risk/25",
+  today: "bg-warn-soft text-warn ring-1 ring-warn/25",
+  upcoming: "bg-surface-2 text-primary-strong ring-1 ring-primary/20",
+  paid: "bg-ok-soft text-ok ring-1 ring-ok/25",
+};
+
+const statusIcons: Record<Payable["status"], LucideIcon> = {
+  overdue: TriangleAlert,
+  today: Clock3,
+  upcoming: CalendarDays,
+  paid: CircleCheck,
 };
 
 function StatusPill({ status }: { status: Payable["status"] }) {
+  const Icon = statusIcons[status];
   return (
     <span
-      className={`inline-flex rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide ${statusTone[status]}`}
+      className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide ${statusTone[status]}`}
     >
+      <Icon className="size-3 shrink-0" aria-hidden />
       {statusLabels[status]}
     </span>
   );
@@ -116,6 +137,7 @@ export function DashboardScreen({
     )
     .join(" ");
   const healthy = business.status.level === "positive";
+  const statusStyle = statusStyles[business.status.level];
   const change = Math.round(data.balanceChange);
 
   return (
@@ -181,37 +203,48 @@ export function DashboardScreen({
 
       <section
         aria-labelledby="alerta-title"
-        className={`rounded-[20px] border p-4 ${healthy ? "border-ok/20 bg-ok-soft" : "border-warn/20 bg-warn-soft"}`}
+        className={`rounded-[20px] border p-4 ${statusStyle.ring} ${statusStyle.bg}`}
       >
-        <div className="flex gap-3">
+        <div className="flex items-center justify-between gap-2">
+          <Eyebrow className={statusStyle.text}>Olhar à frente</Eyebrow>
+          <StatusBadge level={business.status.level} />
+        </div>
+        <div className="mt-2.5 flex gap-3">
           <span
-            className={`grid size-10 shrink-0 place-items-center rounded-xl bg-white/70 ${healthy ? "text-ok" : "text-warn"}`}
+            className={`grid size-10 shrink-0 place-items-center rounded-xl bg-white/80 ${statusStyle.text}`}
           >
-            {healthy ? (
-              <TrendingUp className="size-5" aria-hidden />
-            ) : (
-              <CircleAlert className="size-5" aria-hidden />
-            )}
+            <statusStyle.Icon className="size-5" aria-hidden />
           </span>
-          <div>
-            <Eyebrow className={healthy ? "text-ok" : "text-warn"}>Olhar à frente</Eyebrow>
-            <h2 id="alerta-title" className="mt-1 text-[16px] font-semibold leading-snug text-ink">
+          <div className="min-w-0 flex-1">
+            <h2 id="alerta-title" className="text-[16px] font-semibold leading-snug text-ink">
               {healthy
                 ? "Caixa saudável nos próximos 60 dias"
-                : `Seu caixa pode ficar apertado perto de ${dateBR(summary.min.date)}`}
+                : business.status.level === "risk"
+                  ? `Caixa com risco de ficar negativo perto de ${dateBR(summary.min.date)}`
+                  : `Seu caixa pode ficar apertado perto de ${dateBR(summary.min.date)}`}
             </h2>
             <p className="mt-1 text-xs text-ink/75">
               Menor saldo previsto:{" "}
-              <span className="font-semibold tabular-nums">{formatBRL(summary.min.central)}</span>
+              <span
+                className={`font-semibold tabular-nums ${summary.min.central < 0 ? "text-risk" : "text-ink"}`}
+              >
+                {formatBRL(summary.min.central)}
+              </span>{" "}
+              · Sugestão: <span className="font-semibold">{business.suggestion.headline}</span>
             </p>
             <button
               onClick={onForecast}
               className="mt-2 inline-flex min-h-11 items-center gap-1 text-sm font-semibold text-primary"
             >
-              Ver previsão <ArrowRight className="size-4" aria-hidden />
+              Ver previsão e medidas <ArrowRight className="size-4" aria-hidden />
             </button>
           </div>
         </div>
+        <DiagnosisBadge
+          templateId={business.templateId}
+          level={business.status.level}
+          lowHistory={business.lowHistory}
+        />
       </section>
 
       <section aria-labelledby="atalhos-title">
@@ -234,7 +267,7 @@ export function DashboardScreen({
             <button
               key={label}
               onClick={action}
-              className="flex min-h-[96px] flex-col items-start justify-between rounded-2xl border border-line bg-white p-3 text-left shadow-card"
+              className="flex min-h-[96px] flex-col items-start justify-between rounded-2xl border border-line bg-white p-3 text-left shadow-card transition hover:border-primary/40"
             >
               <Icon className="size-5 text-primary" aria-hidden />
               <span className="text-xs font-semibold leading-snug text-ink">{label}</span>
@@ -254,7 +287,7 @@ export function DashboardScreen({
               </span>
               <div className="min-w-0 flex-1">
                 <p className="truncate text-sm font-semibold text-ink">{item.description}</p>
-                <p className="mt-0.5 flex items-center gap-1.5 text-xs text-muted">
+                <p className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-muted">
                   {dateBR(item.dueDate)} <StatusPill status={item.status} />
                 </p>
               </div>
@@ -285,6 +318,7 @@ export function DashboardScreen({
       <p className="rounded-xl bg-surface-2 px-3 py-2.5 text-center text-xs text-muted">
         Dados atualizados há 2 h · Fonte: maquininha (simulada)
       </p>
+      <SyntheticFooter />
     </div>
   );
 }
@@ -296,6 +330,11 @@ export function SalesScreen({
   data,
 }: SharedProps & { onRegister: () => void }) {
   const [period, setPeriod] = useState<1 | 7 | 30>(7);
+  const [activeBar, setActiveBar] = useState<number | null>(null);
+  useEffect(() => {
+    setActiveBar(null);
+  }, [period, business.id]);
+
   const sales = data.dailySales.slice(-period);
   const previous = data.dailySales.slice(-(period * 2), -period);
   const total = sales.reduce((sum, d) => sum + d.total, 0);
@@ -307,12 +346,17 @@ export function SalesScreen({
   const previousTicket = previousTotal / Math.max(previousCount, 1);
   const pct = (now: number, before: number) => ((now - before) / Math.max(before, 1)) * 100;
   const variation = pct(total, previousTotal);
-  const maxSale = Math.max(...sales.map((d) => d.total));
+  const maxSale = Math.max(...sales.map((d) => d.total), 1);
   const terms = useMemo(
     () => paymentTerms(business.templateId, business.simulation),
     [business.templateId, business.simulation],
   );
   const pending = useMemo(() => pendingFromWeek(data.dailySales, terms), [data.dailySales, terms]);
+  const inspectedDay = activeBar !== null ? sales[activeBar] : sales.at(-1);
+
+  // Escala os produtos mais vendidos proporcionalmente ao período selecionado (1, 7 ou 30 dias)
+  const baseDayTotal = data.dailySales.at(-1)?.total || 1;
+  const periodFactor = Math.max(0.5, total / Math.max(baseDayTotal, 1));
 
   return (
     <div className="relative space-y-4 px-4 pb-24 pt-5">
@@ -352,27 +396,65 @@ export function SalesScreen({
         <Kpi label="Ticket médio" value={formatBRL(ticket)} change={pct(ticket, previousTicket)} />
       </div>
       <Card labelledBy="vendas-dia">
-        <Eyebrow>Ritmo de vendas</Eyebrow>
-        <SectionTitle id="vendas-dia">Vendas por dia</SectionTitle>
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <div>
+            <Eyebrow>Ritmo de vendas</Eyebrow>
+            <SectionTitle id="vendas-dia">Vendas por dia</SectionTitle>
+          </div>
+          {inspectedDay && (
+            <p className="rounded-lg bg-surface-2 px-2.5 py-1 text-[11px] font-medium text-ink">
+              <span className="font-semibold text-primary-strong">
+                {inspectedDay.date === START_DATE ? "Hoje" : dateBR(inspectedDay.date)}
+              </span>
+              {" · "}
+              <span className="font-bold tabular-nums">{formatBRL(inspectedDay.total)}</span>
+              {" · "}
+              <span className="text-muted">{inspectedDay.count} vendas</span>
+            </p>
+          )}
+        </div>
         <div
-          className="mt-4 flex h-36 items-end gap-1.5"
+          className="mt-4 flex h-36 items-end gap-1"
           aria-label={`Gráfico de vendas: ${formatBRL(total)} no período`}
         >
-          {sales.map((day) => (
-            <div
-              key={day.date}
-              className="flex min-w-0 flex-1 flex-col items-center justify-end gap-1"
-            >
-              <span
-                className="w-full rounded-t bg-primary"
-                style={{ height: `${Math.max(10, (day.total / maxSale) * 105)}px` }}
-              />
-              <span className="text-[9px] text-muted">
-                {period <= 7 ? dateBR(day.date).slice(0, 2) : ""}
-              </span>
-            </div>
-          ))}
+          {sales.map((day, idx) => {
+            const isSelected = activeBar === idx;
+            const showLabel =
+              period <= 7
+                ? true
+                : idx === 0 || idx === Math.floor(sales.length / 2) || idx === sales.length - 1;
+            return (
+              <button
+                type="button"
+                key={day.date}
+                onClick={() => setActiveBar((cur) => (cur === idx ? null : idx))}
+                onMouseEnter={() => setActiveBar(idx)}
+                onMouseLeave={() => setActiveBar(null)}
+                aria-label={`${dateBR(day.date)}: ${formatBRL(day.total)} em ${day.count} vendas`}
+                className="group flex min-w-0 flex-1 flex-col items-center justify-end gap-1 focus:outline-none"
+              >
+                <span
+                  className={`w-full rounded-t transition-colors ${
+                    isSelected
+                      ? "bg-accent"
+                      : "bg-primary group-hover:bg-primary-strong group-focus-visible:bg-accent"
+                  }`}
+                  style={{ height: `${Math.max(10, (day.total / maxSale) * 102)}px` }}
+                />
+                <span
+                  className={`text-[9px] tabular-nums ${
+                    isSelected ? "font-bold text-ink" : "text-muted"
+                  }`}
+                >
+                  {showLabel ? (period <= 7 ? dateBR(day.date).slice(0, 2) : dateBR(day.date)) : ""}
+                </span>
+              </button>
+            );
+          })}
         </div>
+        <p className="mt-2 text-[11px] text-muted">
+          Toque em uma coluna para inspecionar o total e a quantidade de vendas daquele dia.
+        </p>
       </Card>
       <Card labelledBy="pagamentos-title">
         <Eyebrow>Por forma de pagamento</Eyebrow>
@@ -442,23 +524,35 @@ export function SalesScreen({
         </p>
       </Card>
       <Card labelledBy="produtos-title">
-        <Eyebrow>Produtos mais vendidos</Eyebrow>
-        <SectionTitle id="produtos-title">Destaques do período</SectionTitle>
+        <div className="flex items-baseline justify-between gap-2">
+          <div>
+            <Eyebrow>Produtos mais vendidos</Eyebrow>
+            <SectionTitle id="produtos-title">Destaques do período</SectionTitle>
+          </div>
+          <span className="rounded-full bg-surface-2 px-2.5 py-0.5 text-[11px] font-semibold text-primary">
+            {period === 1 ? "Hoje" : `${period} dias`}
+          </span>
+        </div>
         <ol className="mt-3 divide-y divide-line">
-          {data.products.map((p, i) => (
-            <li key={p.name} className="flex items-center gap-3 py-3">
-              <span className="grid size-8 place-items-center rounded-full bg-surface-2 text-xs font-bold text-primary">
-                {i + 1}
-              </span>
-              <div className="min-w-0 flex-1">
-                <p className="truncate text-sm font-semibold">{p.name}</p>
-                <p className="text-xs text-muted">{p.quantity} unidades</p>
-              </div>
-              <span className="text-sm font-semibold tabular-nums">{formatBRL(p.total)}</span>
-            </li>
-          ))}
+          {data.products.map((p, i) => {
+            const scaledQty = Math.max(1, Math.round(p.quantity * periodFactor));
+            const scaledTotal = Math.round(p.total * periodFactor);
+            return (
+              <li key={p.name} className="flex items-center gap-3 py-3">
+                <span className="grid size-8 place-items-center rounded-full bg-surface-2 text-xs font-bold text-primary">
+                  {i + 1}
+                </span>
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-sm font-semibold">{p.name}</p>
+                  <p className="text-xs text-muted">{scaledQty} unidades</p>
+                </div>
+                <span className="text-sm font-semibold tabular-nums">{formatBRL(scaledTotal)}</span>
+              </li>
+            );
+          })}
         </ol>
       </Card>
+      <SyntheticFooter />
       <button
         onClick={onRegister}
         className="sticky bottom-4 ml-auto flex h-12 items-center gap-2 rounded-full bg-primary px-5 text-sm font-semibold text-white shadow-lg"
@@ -487,17 +581,22 @@ export function CashScreen({
   onBusinessChange,
   onSave,
   onMarkPaid,
+  onDeleteEntry,
+  onUnmarkPaid,
   openRequest,
   preset,
 }: SharedProps & {
   onSave: (draft: LedgerDraft) => void;
   onMarkPaid: (payable: Payable) => void;
+  onDeleteEntry?: (id: string) => void;
+  onUnmarkPaid?: (payableId: string) => void;
   openRequest: number;
   preset: EntryPreset;
 }) {
   const [sheet, setSheet] = useState(false);
   const [sheetPreset, setSheetPreset] = useState<EntryPreset>("entry");
   const [payableTab, setPayableTab] = useState<"open" | "paid">("open");
+  const [txFilter, setTxFilter] = useState<"all" | "in" | "out">("all");
   const [date, setDate] = useState(START_DATE);
   useEffect(() => {
     if (openRequest === 0) return;
@@ -510,6 +609,9 @@ export function CashScreen({
   const firstDay = isoAddDays(START_DATE, -13);
   const lastDay = isoAddDays(START_DATE, 59);
   const day = data.transactions.filter((t) => t.date === date);
+  const filteredDay = day.filter((t) =>
+    txFilter === "all" ? true : txFilter === "in" ? t.amount > 0 : t.amount < 0,
+  );
   const entries = day.filter((t) => t.amount > 0).reduce((s, t) => s + t.amount, 0);
   const exits = day.filter((t) => t.amount < 0).reduce((s, t) => s + Math.abs(t.amount), 0);
   const payables =
@@ -576,15 +678,43 @@ export function CashScreen({
             </SectionTitle>
           </div>
           <span className="text-xs text-muted">
-            {day.length} {day.length === 1 ? "lançamento" : "lançamentos"}
+            {filteredDay.length} {filteredDay.length === 1 ? "lançamento" : "lançamentos"}
           </span>
         </div>
-        <ul className="mt-3 overflow-hidden rounded-[20px] border border-line bg-white px-4 shadow-card">
-          {day.map((t) => (
-            <Transaction key={t.id} item={t} />
+        <div
+          className="mt-2.5 grid grid-cols-3 gap-1 rounded-full bg-surface-2 p-1"
+          role="radiogroup"
+          aria-label="Filtrar movimentações do dia"
+        >
+          {(
+            [
+              ["all", "Todos"],
+              ["in", "Entradas"],
+              ["out", "Saídas"],
+            ] as const
+          ).map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              role="radio"
+              aria-checked={txFilter === id}
+              onClick={() => setTxFilter(id)}
+              className={`h-9 rounded-full text-xs font-semibold transition ${
+                txFilter === id ? "bg-white text-primary shadow-sm" : "text-muted hover:text-ink"
+              }`}
+            >
+              {label}
+            </button>
           ))}
-          {!day.length && (
-            <li className="py-6 text-center text-sm text-muted">Nenhum lançamento neste dia.</li>
+        </div>
+        <ul className="mt-3 overflow-hidden rounded-[20px] border border-line bg-white px-4 shadow-card">
+          {filteredDay.map((t) => (
+            <Transaction key={t.id} item={t} onDelete={onDeleteEntry} />
+          ))}
+          {!filteredDay.length && (
+            <li className="py-6 text-center text-sm text-muted">
+              Nenhum lançamento {txFilter !== "all" ? "neste filtro " : ""}neste dia.
+            </li>
           )}
         </ul>
       </section>
@@ -611,36 +741,62 @@ export function CashScreen({
           ))}
         </div>
         <ul className="mt-2 divide-y divide-line">
-          {payables.map((p) => (
-            <li key={p.id} className="py-3">
-              <div className="flex justify-between gap-3">
-                <div className="min-w-0">
-                  <p className="truncate text-sm font-semibold text-ink">{p.description}</p>
-                  <p className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-muted">
-                    {p.status === "paid" && p.paidDate
-                      ? `Paga em ${dateBR(p.paidDate)}`
-                      : `Vence em ${dateBR(p.dueDate)}`}
-                    <StatusPill status={p.status} />
-                  </p>
+          {payables.map((p) => {
+            const isManual = p.id.includes("-manual-");
+            return (
+              <li key={p.id} className="py-3">
+                <div className="flex justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="truncate text-sm font-semibold text-ink">{p.description}</p>
+                    <p className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-muted">
+                      {p.status === "paid" && p.paidDate
+                        ? `Paga em ${dateBR(p.paidDate)}`
+                        : `Vence em ${dateBR(p.dueDate)}`}
+                      <StatusPill status={p.status} />
+                    </p>
+                  </div>
+                  <p className="text-sm font-semibold tabular-nums">{formatBRL(p.amount)}</p>
                 </div>
-                <p className="text-sm font-semibold tabular-nums">{formatBRL(p.amount)}</p>
-              </div>
-              {p.status !== "paid" && (
-                <button
-                  type="button"
-                  onClick={() => onMarkPaid(p)}
-                  className="mt-2 min-h-11 rounded-full border border-primary/30 px-4 text-xs font-semibold text-primary hover:bg-surface-2"
-                >
-                  Marcar como paga
-                </button>
-              )}
-            </li>
-          ))}
+                <div className="mt-2 flex flex-wrap items-center gap-2">
+                  {p.status !== "paid" && (
+                    <button
+                      type="button"
+                      onClick={() => onMarkPaid(p)}
+                      className="min-h-11 rounded-full border border-primary/30 px-4 text-xs font-semibold text-primary hover:bg-surface-2"
+                    >
+                      Marcar como paga
+                    </button>
+                  )}
+                  {p.status === "paid" && onUnmarkPaid && (
+                    <button
+                      type="button"
+                      onClick={() => onUnmarkPaid(p.id)}
+                      className="inline-flex min-h-11 items-center gap-1.5 rounded-full border border-line px-3.5 text-xs font-semibold text-muted hover:bg-surface-2 hover:text-ink"
+                    >
+                      <RotateCcw className="size-3.5" aria-hidden />
+                      Desfazer pagamento
+                    </button>
+                  )}
+                  {isManual && onDeleteEntry && (
+                    <button
+                      type="button"
+                      onClick={() => onDeleteEntry(p.id)}
+                      className="inline-flex min-h-11 items-center gap-1.5 rounded-full border border-risk/25 px-3.5 text-xs font-semibold text-risk hover:bg-risk-soft"
+                    >
+                      <Trash2 className="size-3.5" aria-hidden />
+                      Excluir
+                    </button>
+                  )}
+                </div>
+              </li>
+            );
+          })}
         </ul>
         {!payables.length && (
           <p className="py-6 text-center text-sm text-muted">Nenhuma conta nesta lista.</p>
         )}
       </Card>
+      <SyntheticFooter />
       <button
         type="button"
         onClick={() => {
@@ -656,6 +812,7 @@ export function CashScreen({
         <NewEntry
           key={`${openRequest}-${sheetPreset}`}
           preset={sheetPreset}
+          templateId={business.templateId}
           onClose={() => setSheet(false)}
           onSave={(draft) => {
             onSave(draft);
@@ -689,8 +846,16 @@ function DayTotal({
   );
 }
 
-function Transaction({ item }: { item: CashTransaction }) {
+function Transaction({
+  item,
+  onDelete,
+}: {
+  item: CashTransaction;
+  onDelete?: (id: string) => void;
+}) {
   const income = item.amount > 0;
+  const isManual = item.id.includes("-manual-");
+  const baseManualId = isManual ? item.id.replace(/-\d+$/, "") : item.id;
   return (
     <li className="flex items-center gap-3 border-b border-line py-3 last:border-0">
       <span
@@ -709,9 +874,21 @@ function Transaction({ item }: { item: CashTransaction }) {
         </p>
         {item.note && <p className="text-[11px] font-medium text-primary-strong">{item.note}</p>}
       </div>
-      <span className={`text-sm font-semibold tabular-nums ${income ? "text-ok" : "text-risk"}`}>
-        {signed(item.amount)}
-      </span>
+      <div className="flex items-center gap-1.5">
+        <span className={`text-sm font-semibold tabular-nums ${income ? "text-ok" : "text-risk"}`}>
+          {signed(item.amount)}
+        </span>
+        {isManual && onDelete && (
+          <button
+            type="button"
+            onClick={() => onDelete(baseManualId)}
+            aria-label={`Remover lançamento ${item.description}`}
+            className="grid size-9 place-items-center rounded-full text-muted hover:bg-risk-soft hover:text-risk"
+          >
+            <Trash2 className="size-4" aria-hidden />
+          </button>
+        )}
+      </div>
     </li>
   );
 }
@@ -721,10 +898,12 @@ const fieldClass =
 
 function NewEntry({
   preset,
+  templateId,
   onClose,
   onSave,
 }: {
   preset: EntryPreset;
+  templateId: BaseBusinessId;
   onClose: () => void;
   onSave: (draft: LedgerDraft) => void;
 }) {
@@ -761,13 +940,13 @@ function NewEntry({
     future: isFuture,
     dueDate: isFuture ? dueDate : undefined,
   };
-  const arrivals = amount > 0 ? entryArrivals(draft) : [];
+  const arrivals = amount > 0 ? entryArrivals(draft, templateId) : [];
   const timing = isFuture
     ? `Entra na previsão como saída em ${dateBR(dueDate)}.`
     : arrivals.length > 1
       ? `${arrivals.length} parcelas entram em ${arrivals.map((a) => dateBR(a.date)).join(", ")}.`
       : arrivals[0]
-        ? `${kind === "in" ? "Entra no" : "Sai do"} caixa em ${dateBR(arrivals[0].date)}.`
+        ? `${kind === "in" ? "Entra no" : "Sai do"} caixa em ${dateBR(arrivals[0].date)} (${formatBRL(Math.abs(arrivals[0].amount))} líquido${arrivals[0].part ? ` · ${arrivals[0].part}` : ""}).`
         : "";
 
   const submit = (event: FormEvent) => {
