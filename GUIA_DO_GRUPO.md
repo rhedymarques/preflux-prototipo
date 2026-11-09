@@ -6,10 +6,12 @@ Repositório do aplicativo interativo da **Preflux** (startup independente de pr
 
 ---
 
-## 1. Como Rodar o Protótipo Localmente
+## 1. Como Abrir e Rodar o Protótipo
 
-Requisitos: **Node.js 20+** e **pnpm** (ou `npm`).
+### Opção rápida (sem instalar nada):
+Basta baixar [`preflux_app.html`](preflux_app.html) deste repositório e dar **duplo clique**. Ele abre em qualquer navegador moderno (Chrome, Edge, Brave, Firefox, Safari) com o aplicativo completo embutido, funcionando 100% offline.
 
+### Opção para desenvolvedor (Node.js 20+ e pnpm / npm):
 ```bash
 git clone https://github.com/rhedymarques/preflux-prototipo.git
 cd preflux-prototipo
@@ -17,12 +19,12 @@ pnpm install
 pnpm dev
 ```
 
-Para validar tipagem, motor financeiro e build de produção:
-
+Para validar tipagem, testes automatizados e builds:
 ```bash
-pnpm typecheck
-pnpm test
-pnpm build
+pnpm typecheck      # checagem de tipos
+pnpm test           # 7 testes automatizados do motor de caixa
+pnpm build          # bundle de produção em dist/
+pnpm build:single   # recompila preflux_app.html auto-contido
 ```
 
 ---

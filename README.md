@@ -40,23 +40,57 @@ Protótipo acadêmico de alta fidelidade (**UFSCar Labs · Inovathon**) da **Pre
 
 ---
 
-## Como Executar Localmente
+---
+
+## Como Visualizar o Protótipo
+
+Você pode visualizar e testar o protótipo de 3 maneiras:
+
+### Opção 1 — Sem instalar nada (Arquivo único offline) · **Mais rápido**
+1. Baixe o arquivo [`preflux_app.html`](preflux_app.html) que está na raiz deste repositório.
+2. Dê um **duplo clique** no arquivo ou arraste-o para o seu navegador (Chrome, Edge, Brave, Firefox, Safari).
+3. O aplicativo roda 100% offline, diretamente no seu navegador, sem precisar de Node.js, terminal ou servidor.
+
+> Para recompilar o arquivo único após fazer alterações no código:
+> ```bash
+> pnpm build:single
+> ```
+
+### Opção 2 — Executar localmente no seu computador (Ambiente de desenvolvimento)
+Clone o repositório no seu computador e execute:
 
 ```bash
-# Instalar dependências
-pnpm install
+# 1. Instalar dependências
+pnpm install   # ou npm install
 
-# Iniciar servidor de desenvolvimento
-pnpm dev
+# 2. Iniciar servidor local
+pnpm dev       # ou npm run dev
+```
+Abra o link exibido no seu terminal (por exemplo, `http://localhost:5173`) no seu navegador local.
 
+### Opção 3 — GitHub Pages (Link público na web)
+O repositório já conta com o workflow [`.github/workflows/deploy-pages.yml`](.github/workflows/deploy-pages.yml) preparado:
+- Em repositórios públicos (ou privados com plano pago), acesse **Settings → Pages → Build and deployment → Source: "GitHub Actions"**.
+- Em seguida, vá na aba **Actions**, selecione **Deploy GitHub Pages (manual)** e clique em **Run workflow**.
+
+---
+
+## Verificação e Qualidade do Código
+
+Todos os comandos abaixo foram verificados e devem rodar com código `0`:
+
+```bash
 # Verificar tipagem TypeScript
 pnpm typecheck
 
-# Executar testes automatizados do motor financeiro
+# Executar testes automatizados do motor financeiro (7 testes)
 pnpm test
 
-# Gerar build de produção
+# Gerar build de produção padrão em dist/
 pnpm build
+
+# Gerar build de produção + preflux_app.html auto-contido
+pnpm build:single
 ```
 
 ---

@@ -71,15 +71,24 @@
 
 ---
 
-## 4. Como Verificar o Projeto
+## 4. Como Visualizar e Verificar o Projeto
 
+### 4.1. Como Visualizar o Aplicativo
+1. **Arquivo único offline (recomendado)**: basta abrir [`preflux_app.html`](preflux_app.html) em qualquer navegador moderno com duplo clique. Ele contém CSS, JS e favicon embutidos e não depende de nenhum servidor ou conexão de rede.
+2. **Servidor local**: no computador do desenvolvedor, execute `pnpm install` e `pnpm dev`. O Vite disponibilizará `http://localhost:5173`.
+3. **GitHub Pages (web pública)**: acesse **Settings → Pages → Source: GitHub Actions** e acione o workflow `.github/workflows/deploy-pages.yml` na aba **Actions**.
+
+### 4.2. Suíte de Verificação Automatizada
 Todos os comandos abaixo devem passar com código de saída `0`:
 
 ```bash
-pnpm typecheck   # Verifica tipos TypeScript (tsc --noEmit)
-pnpm test        # Executa os 7 testes automatizados em tests/engine.test.ts
-pnpm build       # Compila o bundle de produção em dist/ via Vite 8
+pnpm typecheck      # Verifica tipos TypeScript (tsc --noEmit)
+pnpm test           # Executa os 7 testes automatizados em tests/engine.test.ts (npx --yes esbuild + node --test)
+pnpm build          # Compila o bundle de produção em dist/ via Vite 8 (base: './')
+pnpm build:single   # Executa vite build + scripts/build-single.mjs gerando preflux_app.html
 ```
+
+O repositório também inclui [`.github/workflows/ci.yml`](.github/workflows/ci.yml) para rodar typecheck, testes e build automaticamente a cada push ou PR no GitHub Actions.
 
 ---
 
@@ -87,11 +96,10 @@ pnpm build       # Compila o bundle de produção em dist/ via Vite 8
 
 Caso o usuário solicite novas evoluções nas próximas sessões, estas são as oportunidades mapeadas (não execute todas automaticamente sem alinhar com o usuário):
 
-1. **Deploy Público Automático (GitHub Pages ou Vercel)**:
-   - Configurar um workflow `.github/workflows/deploy.yml` (ou configuração de `base` no `vite.config.ts`) caso a equipe queira publicar `preflux-prototipo` em uma URL pública do GitHub Pages ou Vercel.
-2. **Importação de Arquivo `.csv` Real pelo Usuário no Navegador**:
+1. **Importação de Arquivo `.csv` Real pelo Usuário no Navegador**:
    - Hoje o botão de CSV no Onboarding e no Perfil oferece download do modelo e carga simulada em 1 clique. Pode-se adicionar um `<input type="file" accept=".csv" />` com parser client-side (`FileReader`) para que o avaliador possa subir um arquivo `.csv` editado no Excel.
-3. **Combinação de Múltiplas Medidas Simultâneas ("Plano de Ação Combinado")**:
+2. **Combinação de Múltiplas Medidas Simultâneas ("Plano de Ação Combinado")**:
    - Permitir ao lojista marcar mais de uma medida (ex.: *Segurar gastos variáveis* + *Desconto de 2% no Pix*) e ver a curva combinada no gráfico principal quando uma única medida cobre apenas parte do buraco (como no caso da *Linha & Cor* em 60 dias).
-4. **Ponte Opcional com o JSON Analítico do `antecipa-inovathon`**:
+3. **Ponte Opcional com o JSON Analítico do `antecipa-inovathon`**:
    - Caso desejado para a banca técnica de Ciência de Dados, adicionar uma opção no acordeão `"Como calculamos esta demonstração"` exibindo as métricas reais de validação do Random Forest (MAE do holdout temporal de 60 dias vs. baseline e os 2.000 cenários de Monte Carlo documentados em `rhedymarques/antecipa-inovathon`).
+
