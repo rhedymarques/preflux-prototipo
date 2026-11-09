@@ -1,4 +1,4 @@
-import type { ForecastPoint } from "../data/mockData";
+import type { Business, ForecastPoint, StatusLevel } from "../data/mockData";
 
 export interface ForecastSummary {
   end: ForecastPoint;
@@ -44,4 +44,35 @@ export function niceTicks(min: number, max: number, count = 4) {
   const ticks: number[] = [];
   for (let v = start; v <= end + step / 2; v += step) ticks.push(Math.round(v));
   return ticks;
+}
+
+/** Classifica a previsão: saldo central negativo é risco; só a faixa negativa é atenção. */
+export function levelOf(points: ForecastPoint[]): StatusLevel {
+  if (points.some((p) => p.central < 0)) return "risk";
+  if (points.some((p) => p.lower < 0)) return "attention";
+  return "positive";
+}
+
+export function genericStatus(level: StatusLevel): Business["status"] {
+  switch (level) {
+    case "risk":
+      return {
+        level,
+        title: "Entradas podem não cobrir as saídas",
+        subtitle: (days) => `Risco de algum saldo negativo no cenário-base de ${days} dias`,
+      };
+    case "attention":
+      return {
+        level,
+        title: "Cenário possível, mas incerto",
+        subtitle: (days) =>
+          `O caminho central fica positivo nos ${days} dias, mas a variação possível inclui saldo negativo.`,
+      };
+    case "positive":
+      return {
+        level,
+        title: "Seu cenário de caixa é positivo",
+        subtitle: (days) => `O saldo fica acima de zero nos próximos ${days} dias.`,
+      };
+  }
 }

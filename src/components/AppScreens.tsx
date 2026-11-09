@@ -1,0 +1,961 @@
+import { useEffect, useMemo, useState, type FormEvent } from "react";
+import {
+  ArrowDownLeft,
+  ArrowRight,
+  ArrowUpRight,
+  CalendarDays,
+  ChevronLeft,
+  ChevronRight,
+  CircleAlert,
+  Clock3,
+  CreditCard,
+  Banknote,
+  Bike,
+  Plus,
+  QrCode,
+  ReceiptText,
+  ShoppingBag,
+  TrendingUp,
+  WalletCards,
+  X,
+  type LucideIcon,
+} from "lucide-react";
+import {
+  START_DATE,
+  isoAddDays,
+  type Business,
+  type BusinessId,
+  type CashTransaction,
+  type OperationalData,
+  type Payable,
+  type PaymentMethod,
+} from "../data/mockData";
+import {
+  formatBRL,
+  formatDayLabel,
+  formatLongDate,
+  formatPercent,
+  formatShortDate,
+  parseBRL,
+} from "../lib/format";
+import { paymentTerms, pendingFromWeek } from "../lib/receivables";
+import { summarize } from "../lib/forecast";
+import {
+  IN_CATEGORIES,
+  IN_PAYMENTS,
+  OUT_CATEGORIES,
+  OUT_PAYMENTS,
+  entryArrivals,
+  type EntryKind,
+  type LedgerDraft,
+} from "../lib/ledger";
+import { BusinessSelect } from "./BusinessSelect";
+import { Card, Eyebrow, SectionTitle } from "./ui";
+
+const dateBR = formatShortDate;
+
+const termIcons: Partial<Record<PaymentMethod, LucideIcon>> = {
+  Pix: QrCode,
+  Dinheiro: Banknote,
+  Débito: CreditCard,
+  "Crédito à vista": Clock3,
+  "Crédito parcelado": CalendarDays,
+  "Delivery (app)": Bike,
+};
+const signed = (value: number) => `${value >= 0 ? "+" : "−"} ${formatBRL(Math.abs(value))}`;
+
+export type EntryPreset = "entry" | "sale" | "bill";
+
+interface SharedProps {
+  business: Business;
+  data: OperationalData;
+  onBusinessChange: (id: BusinessId) => void;
+}
+
+const statusLabels: Record<Payable["status"], string> = {
+  overdue: "Atrasada",
+  today: "Vence hoje",
+  upcoming: "A vencer",
+  paid: "Paga",
+};
+
+const statusTone: Record<Payable["status"], string> = {
+  overdue: "bg-risk-soft text-risk",
+  today: "bg-warn-soft text-warn",
+  upcoming: "bg-surface-2 text-primary-strong",
+  paid: "bg-ok-soft text-ok",
+};
+
+function StatusPill({ status }: { status: Payable["status"] }) {
+  return (
+    <span
+      className={`inline-flex rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide ${statusTone[status]}`}
+    >
+      {statusLabels[status]}
+    </span>
+  );
+}
+
+export function DashboardScreen({
+  business,
+  data,
+  onBusinessChange,
+  onForecast,
+  onRegister,
+}: SharedProps & { onForecast: () => void; onRegister: (preset: EntryPreset) => void }) {
+  const commitments = data.payables.filter((p) => p.status !== "paid").slice(0, 3);
+  const receivables = data.receivables.slice(0, 2);
+  const summary = useMemo(() => summarize(business.forecast), [business.forecast]);
+  const history = data.balanceHistory;
+  const min = Math.min(...history);
+  const max = Math.max(...history);
+  const points = history
+    .map(
+      (v, i) =>
+        `${(i / (history.length - 1)) * 280},${72 - ((v - min) / Math.max(max - min, 1)) * 55}`,
+    )
+    .join(" ");
+  const healthy = business.status.level === "positive";
+  const change = Math.round(data.balanceChange);
+
+  return (
+    <div className="space-y-4 px-4 pb-8 pt-5">
+      <header>
+        <Eyebrow>Resumo do dia</Eyebrow>
+        <h1 className="mt-1 text-[27px] font-bold tracking-tight text-ink">
+          Bom dia{data.owner ? `, ${data.owner}` : "!"}
+        </h1>
+        <p className="mt-1 text-sm text-muted">Aqui está o movimento de {business.name}.</p>
+      </header>
+      <BusinessSelect value={business.id} onChange={onBusinessChange} />
+
+      <Card labelledBy="saldo-hoje">
+        <div className="flex items-start justify-between">
+          <div>
+            <Eyebrow>Saldo hoje</Eyebrow>
+            <h2
+              id="saldo-hoje"
+              className={`mt-1 text-[28px] font-bold tabular-nums ${data.currentBalance < 0 ? "text-risk" : "text-ink"}`}
+            >
+              {formatBRL(data.currentBalance)}
+            </h2>
+            <p
+              className={`mt-1 text-xs font-semibold ${change > 0 ? "text-ok" : change < 0 ? "text-risk" : "text-muted"}`}
+            >
+              {change === 0
+                ? "Sem variação desde ontem"
+                : `${change > 0 ? "↑ Subiu" : "↓ Caiu"} ${formatBRL(Math.abs(change))} desde ontem`}
+            </p>
+          </div>
+          <span className="grid size-11 place-items-center rounded-2xl bg-surface-3 text-primary">
+            <WalletCards className="size-5" aria-hidden />
+          </span>
+        </div>
+        <svg
+          viewBox="0 0 280 78"
+          className="mt-4 h-20 w-full"
+          role="img"
+          aria-label={`Saldo dos últimos sete dias, de ${formatBRL(history[0])} a ${formatBRL(history.at(-1) ?? 0)}`}
+        >
+          <defs>
+            <linearGradient id="home-fill" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0" stopColor="#0877B7" stopOpacity=".25" />
+              <stop offset="1" stopColor="#0877B7" stopOpacity="0" />
+            </linearGradient>
+          </defs>
+          <polyline points={`0,78 ${points} 280,78`} fill="url(#home-fill)" stroke="none" />
+          <polyline
+            points={points}
+            fill="none"
+            stroke="#0877B7"
+            strokeWidth="3"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </svg>
+        <div className="flex justify-between text-[10px] text-muted">
+          <span>{dateBR(isoAddDays(START_DATE, -(history.length - 1)))}</span>
+          <span>Hoje</span>
+        </div>
+      </Card>
+
+      <section
+        aria-labelledby="alerta-title"
+        className={`rounded-[20px] border p-4 ${healthy ? "border-ok/20 bg-ok-soft" : "border-warn/20 bg-warn-soft"}`}
+      >
+        <div className="flex gap-3">
+          <span
+            className={`grid size-10 shrink-0 place-items-center rounded-xl bg-white/70 ${healthy ? "text-ok" : "text-warn"}`}
+          >
+            {healthy ? (
+              <TrendingUp className="size-5" aria-hidden />
+            ) : (
+              <CircleAlert className="size-5" aria-hidden />
+            )}
+          </span>
+          <div>
+            <Eyebrow className={healthy ? "text-ok" : "text-warn"}>Olhar à frente</Eyebrow>
+            <h2 id="alerta-title" className="mt-1 text-[16px] font-semibold leading-snug text-ink">
+              {healthy
+                ? "Caixa saudável nos próximos 60 dias"
+                : `Seu caixa pode ficar apertado perto de ${dateBR(summary.min.date)}`}
+            </h2>
+            <p className="mt-1 text-xs text-ink/75">
+              Menor saldo previsto:{" "}
+              <span className="font-semibold tabular-nums">{formatBRL(summary.min.central)}</span>
+            </p>
+            <button
+              onClick={onForecast}
+              className="mt-2 inline-flex min-h-11 items-center gap-1 text-sm font-semibold text-primary"
+            >
+              Ver previsão <ArrowRight className="size-4" aria-hidden />
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <section aria-labelledby="atalhos-title">
+        <Eyebrow>Atalhos</Eyebrow>
+        <h2 id="atalhos-title" className="sr-only">
+          Atalhos rápidos
+        </h2>
+        <div className="mt-2 grid grid-cols-3 gap-2">
+          {(
+            [
+              { Icon: ShoppingBag, label: "Registrar venda", action: () => onRegister("sale") },
+              {
+                Icon: ReceiptText,
+                label: "Registrar conta a pagar",
+                action: () => onRegister("bill"),
+              },
+              { Icon: TrendingUp, label: "Ver previsão", action: onForecast },
+            ] as { Icon: LucideIcon; label: string; action: () => void }[]
+          ).map(({ Icon, label, action }) => (
+            <button
+              key={label}
+              onClick={action}
+              className="flex min-h-[96px] flex-col items-start justify-between rounded-2xl border border-line bg-white p-3 text-left shadow-card"
+            >
+              <Icon className="size-5 text-primary" aria-hidden />
+              <span className="text-xs font-semibold leading-snug text-ink">{label}</span>
+            </button>
+          ))}
+        </div>
+      </section>
+
+      <Card labelledBy="compromissos-title">
+        <Eyebrow>Próximos compromissos</Eyebrow>
+        <SectionTitle id="compromissos-title">O que entra e o que sai</SectionTitle>
+        <ul className="mt-3 divide-y divide-line">
+          {commitments.map((item) => (
+            <li key={item.id} className="flex items-center gap-3 py-3">
+              <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-risk-soft text-risk">
+                <ArrowUpRight className="size-4" aria-hidden />
+              </span>
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-sm font-semibold text-ink">{item.description}</p>
+                <p className="mt-0.5 flex items-center gap-1.5 text-xs text-muted">
+                  {dateBR(item.dueDate)} <StatusPill status={item.status} />
+                </p>
+              </div>
+              <span className="text-sm font-semibold tabular-nums text-ink">
+                − {formatBRL(item.amount)}
+              </span>
+            </li>
+          ))}
+          {!commitments.length && (
+            <li className="py-3 text-sm text-muted">Nenhuma conta em aberto.</li>
+          )}
+          {receivables.map((item) => (
+            <li key={`${item.description}-${item.date}`} className="flex items-center gap-3 py-3">
+              <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-ok-soft text-ok">
+                <ArrowDownLeft className="size-4" aria-hidden />
+              </span>
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-sm font-semibold text-ink">{item.description}</p>
+                <p className="text-xs text-muted">{dateBR(item.date)} · a receber</p>
+              </div>
+              <span className="text-sm font-semibold tabular-nums text-ok">
+                + {formatBRL(item.amount)}
+              </span>
+            </li>
+          ))}
+        </ul>
+      </Card>
+      <p className="rounded-xl bg-surface-2 px-3 py-2.5 text-center text-xs text-muted">
+        Dados atualizados há 2 h · Fonte: maquininha (simulada)
+      </p>
+    </div>
+  );
+}
+
+export function SalesScreen({
+  business,
+  onBusinessChange,
+  onRegister,
+  data,
+}: SharedProps & { onRegister: () => void }) {
+  const [period, setPeriod] = useState<1 | 7 | 30>(7);
+  const sales = data.dailySales.slice(-period);
+  const previous = data.dailySales.slice(-(period * 2), -period);
+  const total = sales.reduce((sum, d) => sum + d.total, 0);
+  const count = sales.reduce((sum, d) => sum + d.count, 0);
+  // Para 30 dias não há período anterior completo no histórico; usamos uma referência sintética.
+  const previousTotal = previous.reduce((sum, d) => sum + d.total, 0) || total * 0.94;
+  const previousCount = previous.reduce((sum, d) => sum + d.count, 0) || count * 0.96;
+  const ticket = total / Math.max(count, 1);
+  const previousTicket = previousTotal / Math.max(previousCount, 1);
+  const pct = (now: number, before: number) => ((now - before) / Math.max(before, 1)) * 100;
+  const variation = pct(total, previousTotal);
+  const maxSale = Math.max(...sales.map((d) => d.total));
+  const terms = useMemo(
+    () => paymentTerms(business.templateId, business.simulation),
+    [business.templateId, business.simulation],
+  );
+  const pending = useMemo(() => pendingFromWeek(data.dailySales, terms), [data.dailySales, terms]);
+
+  return (
+    <div className="relative space-y-4 px-4 pb-24 pt-5">
+      <header>
+        <Eyebrow>Vendas</Eyebrow>
+        <h1 className="mt-1 text-[27px] font-bold tracking-tight text-ink">
+          Como você está vendendo
+        </h1>
+      </header>
+      <BusinessSelect value={business.id} onChange={onBusinessChange} />
+      <div
+        className="grid grid-cols-3 gap-1 rounded-full bg-surface-3/70 p-1"
+        role="radiogroup"
+        aria-label="Período das vendas"
+      >
+        {(
+          [
+            [1, "Hoje"],
+            [7, "7 dias"],
+            [30, "30 dias"],
+          ] as const
+        ).map(([value, label]) => (
+          <button
+            key={value}
+            role="radio"
+            aria-checked={period === value}
+            onClick={() => setPeriod(value)}
+            className={`h-11 rounded-full text-xs font-semibold ${period === value ? "bg-white text-primary shadow-sm" : "text-muted"}`}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+      <div className="grid grid-cols-3 gap-2">
+        <Kpi label="Total vendido" value={formatBRL(total)} change={variation} />
+        <Kpi label="Nº de vendas" value={String(count)} change={pct(count, previousCount)} />
+        <Kpi label="Ticket médio" value={formatBRL(ticket)} change={pct(ticket, previousTicket)} />
+      </div>
+      <Card labelledBy="vendas-dia">
+        <Eyebrow>Ritmo de vendas</Eyebrow>
+        <SectionTitle id="vendas-dia">Vendas por dia</SectionTitle>
+        <div
+          className="mt-4 flex h-36 items-end gap-1.5"
+          aria-label={`Gráfico de vendas: ${formatBRL(total)} no período`}
+        >
+          {sales.map((day) => (
+            <div
+              key={day.date}
+              className="flex min-w-0 flex-1 flex-col items-center justify-end gap-1"
+            >
+              <span
+                className="w-full rounded-t bg-primary"
+                style={{ height: `${Math.max(10, (day.total / maxSale) * 105)}px` }}
+              />
+              <span className="text-[9px] text-muted">
+                {period <= 7 ? dateBR(day.date).slice(0, 2) : ""}
+              </span>
+            </div>
+          ))}
+        </div>
+      </Card>
+      <Card labelledBy="pagamentos-title">
+        <Eyebrow>Por forma de pagamento</Eyebrow>
+        <SectionTitle id="pagamentos-title">Como seus clientes pagam</SectionTitle>
+        <ul className="mt-4 space-y-3.5">
+          {terms.map((t) => (
+            <li key={t.method}>
+              <div className="flex items-baseline justify-between gap-2 text-xs">
+                <span className="font-semibold text-ink">{t.method}</span>
+                <span className="tabular-nums text-muted">
+                  {Math.round(t.share * 100)}% ·{" "}
+                  <span className="font-semibold text-ink">{formatBRL(total * t.share)}</span>
+                </span>
+              </div>
+              <div className="mt-1.5 h-2 overflow-hidden rounded-full bg-surface-3">
+                <span
+                  className={`block h-full rounded-full ${t.method === "Delivery (app)" ? "bg-accent" : "bg-primary"}`}
+                  style={{ width: `${t.share * 100}%` }}
+                />
+              </div>
+              <p className="mt-1 text-[11px] text-muted">
+                Entra: {t.when} · taxa {t.fee === 0 ? "0%" : formatPercent(t.fee, 1)}
+                {t.fee > 0 && <> · você recebe {formatBRL(total * t.share * (1 - t.fee))}</>}
+              </p>
+            </li>
+          ))}
+        </ul>
+      </Card>
+      <Card labelledBy="entrada-title">
+        <Eyebrow>Quando o dinheiro entra</Eyebrow>
+        <SectionTitle id="entrada-title">Venda não é saldo na hora</SectionTitle>
+        <p className="mt-3 rounded-xl border border-warn/20 bg-warn-soft p-3 text-[13px] font-medium leading-relaxed text-warn">
+          Vender hoje não é receber hoje:{" "}
+          <span className="font-bold tabular-nums">{formatBRL(pending.within30)}</span> das vendas
+          desta semana só entram no caixa nos próximos 30 dias.
+          {pending.later > 0 && (
+            <span className="mt-1 block text-xs font-normal">
+              Outros {formatBRL(pending.later)} em parcelas entram depois disso.
+            </span>
+          )}
+        </p>
+        <ol className="relative mt-4 space-y-3 before:absolute before:bottom-4 before:left-[17px] before:top-4 before:w-px before:bg-line">
+          {terms.map((t) => {
+            const Icon = termIcons[t.method] ?? CreditCard;
+            return (
+              <li key={t.method} className="relative flex items-start gap-3">
+                <span
+                  className={`relative grid size-9 shrink-0 place-items-center rounded-xl ${t.method === "Delivery (app)" ? "bg-warn-soft text-accent-strong" : "bg-surface-2 text-primary"}`}
+                >
+                  <Icon className="size-4" aria-hidden />
+                </span>
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-baseline justify-between gap-x-2">
+                    <p className="text-sm font-semibold text-ink">{t.method}</p>
+                    <p className="text-xs font-semibold text-primary-strong">
+                      {t.when} · {t.fee === 0 ? "0%" : `taxa ${formatPercent(t.fee, 1)}`}
+                    </p>
+                  </div>
+                  <p className="text-xs leading-relaxed text-muted">{t.detail}</p>
+                </div>
+              </li>
+            );
+          })}
+        </ol>
+        <p className="mt-4 text-xs leading-relaxed text-muted">
+          A previsão usa a data em que cada pagamento realmente chega ao caixa, já sem as taxas.
+        </p>
+      </Card>
+      <Card labelledBy="produtos-title">
+        <Eyebrow>Produtos mais vendidos</Eyebrow>
+        <SectionTitle id="produtos-title">Destaques do período</SectionTitle>
+        <ol className="mt-3 divide-y divide-line">
+          {data.products.map((p, i) => (
+            <li key={p.name} className="flex items-center gap-3 py-3">
+              <span className="grid size-8 place-items-center rounded-full bg-surface-2 text-xs font-bold text-primary">
+                {i + 1}
+              </span>
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-sm font-semibold">{p.name}</p>
+                <p className="text-xs text-muted">{p.quantity} unidades</p>
+              </div>
+              <span className="text-sm font-semibold tabular-nums">{formatBRL(p.total)}</span>
+            </li>
+          ))}
+        </ol>
+      </Card>
+      <button
+        onClick={onRegister}
+        className="sticky bottom-4 ml-auto flex h-12 items-center gap-2 rounded-full bg-primary px-5 text-sm font-semibold text-white shadow-lg"
+      >
+        <Plus className="size-5" aria-hidden /> Registrar venda
+      </button>
+    </div>
+  );
+}
+
+function Kpi({ label, value, change }: { label: string; value: string; change: number }) {
+  return (
+    <div className="min-w-0 rounded-2xl border border-line bg-white p-3 shadow-card">
+      <p className="text-[10px] leading-tight text-muted">{label}</p>
+      <p className="mt-2 truncate text-[14px] font-bold tabular-nums text-ink">{value}</p>
+      <p className={`mt-1 text-[10px] font-semibold ${change >= 0 ? "text-ok" : "text-risk"}`}>
+        {change >= 0 ? "↑" : "↓"} {Math.abs(change).toFixed(1).replace(".", ",")}%
+      </p>
+    </div>
+  );
+}
+
+export function CashScreen({
+  business,
+  data,
+  onBusinessChange,
+  onSave,
+  onMarkPaid,
+  openRequest,
+  preset,
+}: SharedProps & {
+  onSave: (draft: LedgerDraft) => void;
+  onMarkPaid: (payable: Payable) => void;
+  openRequest: number;
+  preset: EntryPreset;
+}) {
+  const [sheet, setSheet] = useState(false);
+  const [sheetPreset, setSheetPreset] = useState<EntryPreset>("entry");
+  const [payableTab, setPayableTab] = useState<"open" | "paid">("open");
+  const [date, setDate] = useState(START_DATE);
+  useEffect(() => {
+    if (openRequest === 0) return;
+    setSheetPreset(preset);
+    setSheet(true);
+    // Abre apenas quando um atalho faz um novo pedido.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openRequest]);
+
+  const firstDay = isoAddDays(START_DATE, -13);
+  const lastDay = isoAddDays(START_DATE, 59);
+  const day = data.transactions.filter((t) => t.date === date);
+  const entries = day.filter((t) => t.amount > 0).reduce((s, t) => s + t.amount, 0);
+  const exits = day.filter((t) => t.amount < 0).reduce((s, t) => s + Math.abs(t.amount), 0);
+  const payables =
+    payableTab === "paid"
+      ? data.payables
+          .filter((p) => p.status === "paid")
+          .sort((a, b) => (b.paidDate ?? b.dueDate).localeCompare(a.paidDate ?? a.dueDate))
+      : data.payables.filter((p) => p.status !== "paid");
+  const isToday = date === START_DATE;
+
+  return (
+    <div className="relative space-y-4 px-4 pb-24 pt-5">
+      <header>
+        <Eyebrow>Caixa diário</Eyebrow>
+        <h1 className="mt-1 text-[27px] font-bold tracking-tight text-ink">Entradas e saídas</h1>
+      </header>
+      <BusinessSelect value={business.id} onChange={onBusinessChange} />
+      <div className="flex items-center justify-between rounded-2xl border border-line bg-white p-1.5 shadow-card">
+        <button
+          type="button"
+          onClick={() => setDate((d) => isoAddDays(d, -1))}
+          disabled={date <= firstDay}
+          className="grid size-11 place-items-center rounded-xl text-primary hover:bg-surface-2 disabled:text-line-strong"
+          aria-label="Dia anterior"
+        >
+          <ChevronLeft className="size-5" aria-hidden />
+        </button>
+        <div className="text-center" aria-live="polite">
+          <p className="text-sm font-semibold text-ink">
+            {isToday ? "Hoje" : formatDayLabel(date)}
+          </p>
+          <p className="text-xs text-muted">{formatLongDate(date)}</p>
+        </div>
+        <button
+          type="button"
+          onClick={() => setDate((d) => isoAddDays(d, 1))}
+          disabled={date >= lastDay}
+          className="grid size-11 place-items-center rounded-xl text-primary hover:bg-surface-2 disabled:text-line-strong"
+          aria-label="Próximo dia"
+        >
+          <ChevronRight className="size-5" aria-hidden />
+        </button>
+      </div>
+      {!isToday && (
+        <button
+          type="button"
+          onClick={() => setDate(START_DATE)}
+          className="-mt-2 min-h-11 text-xs font-semibold text-primary"
+        >
+          Voltar para hoje
+        </button>
+      )}
+      <dl className="grid grid-cols-3 gap-2">
+        <DayTotal label="Entradas" value={entries} tone="ok" />
+        <DayTotal label="Saídas" value={exits} tone="risk" />
+        <DayTotal label="Saldo do dia" value={entries - exits} tone="ink" />
+      </dl>
+      <section aria-labelledby="lancamentos-title">
+        <div className="flex items-end justify-between">
+          <div>
+            <Eyebrow>Movimentações</Eyebrow>
+            <SectionTitle id="lancamentos-title">
+              {isToday ? "Hoje" : formatDayLabel(date)}
+            </SectionTitle>
+          </div>
+          <span className="text-xs text-muted">
+            {day.length} {day.length === 1 ? "lançamento" : "lançamentos"}
+          </span>
+        </div>
+        <ul className="mt-3 overflow-hidden rounded-[20px] border border-line bg-white px-4 shadow-card">
+          {day.map((t) => (
+            <Transaction key={t.id} item={t} />
+          ))}
+          {!day.length && (
+            <li className="py-6 text-center text-sm text-muted">Nenhum lançamento neste dia.</li>
+          )}
+        </ul>
+      </section>
+      <Card labelledBy="contas-title">
+        <Eyebrow>Contas a pagar</Eyebrow>
+        <SectionTitle id="contas-title">Organize seus vencimentos</SectionTitle>
+        <div className="mt-3 grid grid-cols-2 rounded-full bg-surface-2 p-1" role="tablist">
+          {(
+            [
+              ["open", "A vencer"],
+              ["paid", "Pagas"],
+            ] as const
+          ).map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              role="tab"
+              aria-selected={payableTab === id}
+              onClick={() => setPayableTab(id)}
+              className={`h-11 rounded-full text-xs font-semibold ${payableTab === id ? "bg-white text-primary shadow-sm" : "text-muted"}`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        <ul className="mt-2 divide-y divide-line">
+          {payables.map((p) => (
+            <li key={p.id} className="py-3">
+              <div className="flex justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="truncate text-sm font-semibold text-ink">{p.description}</p>
+                  <p className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-muted">
+                    {p.status === "paid" && p.paidDate
+                      ? `Paga em ${dateBR(p.paidDate)}`
+                      : `Vence em ${dateBR(p.dueDate)}`}
+                    <StatusPill status={p.status} />
+                  </p>
+                </div>
+                <p className="text-sm font-semibold tabular-nums">{formatBRL(p.amount)}</p>
+              </div>
+              {p.status !== "paid" && (
+                <button
+                  type="button"
+                  onClick={() => onMarkPaid(p)}
+                  className="mt-2 min-h-11 rounded-full border border-primary/30 px-4 text-xs font-semibold text-primary hover:bg-surface-2"
+                >
+                  Marcar como paga
+                </button>
+              )}
+            </li>
+          ))}
+        </ul>
+        {!payables.length && (
+          <p className="py-6 text-center text-sm text-muted">Nenhuma conta nesta lista.</p>
+        )}
+      </Card>
+      <button
+        type="button"
+        onClick={() => {
+          setSheetPreset("entry");
+          setSheet(true);
+        }}
+        aria-label="Novo lançamento"
+        className="sticky bottom-4 ml-auto grid size-14 place-items-center rounded-full bg-primary text-white shadow-lg"
+      >
+        <Plus className="size-6" aria-hidden />
+      </button>
+      {sheet && (
+        <NewEntry
+          key={`${openRequest}-${sheetPreset}`}
+          preset={sheetPreset}
+          onClose={() => setSheet(false)}
+          onSave={(draft) => {
+            onSave(draft);
+            if (!draft.future) setDate(draft.date);
+            setSheet(false);
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+function DayTotal({
+  label,
+  value,
+  tone,
+}: {
+  label: string;
+  value: number;
+  tone: "ok" | "risk" | "ink";
+}) {
+  return (
+    <div className="rounded-2xl bg-white p-3 shadow-card">
+      <dt className="text-[10px] text-muted">{label}</dt>
+      <dd
+        className={`mt-1 text-xs font-bold tabular-nums ${tone === "ok" ? "text-ok" : tone === "risk" ? "text-risk" : value < 0 ? "text-risk" : "text-ink"}`}
+      >
+        {tone === "ink" ? signed(value) : formatBRL(value)}
+      </dd>
+    </div>
+  );
+}
+
+function Transaction({ item }: { item: CashTransaction }) {
+  const income = item.amount > 0;
+  return (
+    <li className="flex items-center gap-3 border-b border-line py-3 last:border-0">
+      <span
+        className={`grid size-10 shrink-0 place-items-center rounded-xl ${income ? "bg-ok-soft text-ok" : "bg-risk-soft text-risk"}`}
+      >
+        {income ? (
+          <ArrowDownLeft className="size-5" aria-label="Entrada" />
+        ) : (
+          <ArrowUpRight className="size-5" aria-label="Saída" />
+        )}
+      </span>
+      <div className="min-w-0 flex-1">
+        <p className="truncate text-sm font-semibold text-ink">{item.description}</p>
+        <p className="truncate text-[11px] text-muted">
+          {item.category} · {item.payment} · {item.origin}
+        </p>
+        {item.note && <p className="text-[11px] font-medium text-primary-strong">{item.note}</p>}
+      </div>
+      <span className={`text-sm font-semibold tabular-nums ${income ? "text-ok" : "text-risk"}`}>
+        {signed(item.amount)}
+      </span>
+    </li>
+  );
+}
+
+const fieldClass =
+  "mt-1 h-12 w-full rounded-xl border border-line bg-white px-3 text-sm font-medium text-ink outline-none focus:border-primary";
+
+function NewEntry({
+  preset,
+  onClose,
+  onSave,
+}: {
+  preset: EntryPreset;
+  onClose: () => void;
+  onSave: (draft: LedgerDraft) => void;
+}) {
+  const [kind, setKind] = useState<EntryKind>(preset === "bill" ? "out" : "in");
+  const [value, setValue] = useState("");
+  const [date, setDate] = useState(START_DATE);
+  const [description, setDescription] = useState("");
+  const [category, setCategory] = useState(preset === "bill" ? "Fornecedor" : "Vendas");
+  const [payment, setPayment] = useState(preset === "bill" ? "Boleto" : "Pix");
+  const [installments, setInstallments] = useState(3);
+  const [future, setFuture] = useState(preset === "bill");
+  const [dueDate, setDueDate] = useState(isoAddDays(START_DATE, 7));
+  const [error, setError] = useState("");
+
+  const switchKind = (next: EntryKind) => {
+    setKind(next);
+    setCategory(next === "in" ? IN_CATEGORIES[0] : OUT_CATEGORIES[0]);
+    setPayment(next === "in" ? "Pix" : "Boleto");
+    setFuture(false);
+  };
+
+  const amount = parseBRL(value);
+  const isFuture = kind === "out" && future;
+  const draft: LedgerDraft = {
+    kind,
+    amount,
+    date: isFuture ? START_DATE : date,
+    description:
+      description.trim() ||
+      (kind === "in" ? (category === "Vendas" ? "Venda registrada" : category) : category),
+    category,
+    payment: isFuture ? "Boleto" : payment,
+    installments: payment === "Crédito parcelado" ? installments : 1,
+    future: isFuture,
+    dueDate: isFuture ? dueDate : undefined,
+  };
+  const arrivals = amount > 0 ? entryArrivals(draft) : [];
+  const timing = isFuture
+    ? `Entra na previsão como saída em ${dateBR(dueDate)}.`
+    : arrivals.length > 1
+      ? `${arrivals.length} parcelas entram em ${arrivals.map((a) => dateBR(a.date)).join(", ")}.`
+      : arrivals[0]
+        ? `${kind === "in" ? "Entra no" : "Sai do"} caixa em ${dateBR(arrivals[0].date)}.`
+        : "";
+
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    if (!(amount > 0)) {
+      setError("Informe um valor maior que zero.");
+      return;
+    }
+    onSave(draft);
+  };
+
+  return (
+    <div
+      className="absolute inset-0 z-50 flex items-end bg-ink/40"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="novo-title"
+    >
+      <form
+        onSubmit={submit}
+        noValidate
+        className="max-h-[92%] w-full overflow-y-auto rounded-t-[28px] bg-white p-5 shadow-2xl"
+      >
+        <div className="flex items-center justify-between">
+          <h2 id="novo-title" className="text-xl font-bold text-ink">
+            Novo lançamento
+          </h2>
+          <button
+            type="button"
+            onClick={onClose}
+            className="grid size-11 place-items-center rounded-full bg-surface-2"
+            aria-label="Fechar"
+          >
+            <X className="size-5" aria-hidden />
+          </button>
+        </div>
+        <div
+          className="mt-4 grid grid-cols-2 rounded-full bg-surface-2 p-1"
+          role="radiogroup"
+          aria-label="Tipo de lançamento"
+        >
+          {(
+            [
+              ["in", "Entrada"],
+              ["out", "Saída"],
+            ] as const
+          ).map(([id, label]) => (
+            <button
+              type="button"
+              key={id}
+              role="radio"
+              aria-checked={kind === id}
+              onClick={() => switchKind(id)}
+              className={`h-11 rounded-full text-sm font-semibold ${kind === id ? "bg-white text-primary shadow-sm" : "text-muted"}`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        <label className="mt-4 block text-xs font-semibold text-ink">
+          Valor
+          <div
+            className={`mt-1 flex items-center rounded-2xl border px-4 focus-within:border-primary ${error ? "border-risk" : "border-line"}`}
+          >
+            <span className="font-semibold text-muted">R$</span>
+            <input
+              inputMode="decimal"
+              autoFocus
+              value={value}
+              onChange={(e) => {
+                setValue(e.target.value.replace(/[^\d.,]/g, ""));
+                setError("");
+              }}
+              placeholder="0,00"
+              aria-invalid={!!error}
+              aria-describedby={error ? "valor-erro" : undefined}
+              className="h-14 min-w-0 flex-1 bg-transparent px-2 text-xl font-bold tabular-nums outline-none"
+            />
+          </div>
+        </label>
+        {error && (
+          <p id="valor-erro" className="mt-1 text-xs font-semibold text-risk">
+            {error}
+          </p>
+        )}
+        <label className="mt-3 block text-[11px] font-semibold text-ink">
+          Descrição (opcional)
+          <input
+            value={description}
+            onChange={(e) => setDescription(e.target.value)}
+            placeholder={kind === "in" ? "Ex.: Encomenda da festa" : "Ex.: Boleto da distribuidora"}
+            className={fieldClass}
+          />
+        </label>
+        <div className="mt-3 grid grid-cols-2 gap-3">
+          {!isFuture && (
+            <label className="block text-[11px] font-semibold text-ink">
+              Data
+              <input
+                type="date"
+                value={date}
+                min={isoAddDays(START_DATE, -13)}
+                max={isoAddDays(START_DATE, 59)}
+                onChange={(e) => e.target.value && setDate(e.target.value)}
+                className={fieldClass}
+              />
+            </label>
+          )}
+          <label className="block text-[11px] font-semibold text-ink">
+            Categoria
+            <select
+              value={category}
+              onChange={(e) => setCategory(e.target.value)}
+              className={fieldClass}
+            >
+              {(kind === "in" ? IN_CATEGORIES : OUT_CATEGORIES).map((c) => (
+                <option key={c}>{c}</option>
+              ))}
+            </select>
+          </label>
+          {!isFuture && (
+            <label className="block text-[11px] font-semibold text-ink">
+              Forma de pagamento
+              <select
+                value={payment}
+                onChange={(e) => setPayment(e.target.value)}
+                className={fieldClass}
+              >
+                {(kind === "in" ? IN_PAYMENTS : OUT_PAYMENTS).map((p) => (
+                  <option key={p}>{p}</option>
+                ))}
+              </select>
+            </label>
+          )}
+          {kind === "in" && payment === "Crédito parcelado" && (
+            <label className="block text-[11px] font-semibold text-ink">
+              Parcelas
+              <select
+                value={installments}
+                onChange={(e) => setInstallments(Number(e.target.value))}
+                className={fieldClass}
+              >
+                {[2, 3, 4, 5, 6, 10, 12].map((n) => (
+                  <option key={n} value={n}>
+                    {n}x
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+        </div>
+        {kind === "out" && (
+          <label className="mt-4 flex min-h-12 items-center gap-3 rounded-2xl bg-surface p-3 text-sm font-medium">
+            <input
+              type="checkbox"
+              checked={future}
+              onChange={(e) => setFuture(e.target.checked)}
+              className="size-5 accent-primary"
+            />
+            É uma conta futura?
+          </label>
+        )}
+        {isFuture && (
+          <label className="mt-3 block text-[11px] font-semibold text-ink">
+            Vencimento
+            <input
+              type="date"
+              value={dueDate}
+              min={START_DATE}
+              max={isoAddDays(START_DATE, 59)}
+              onChange={(e) => e.target.value && setDueDate(e.target.value)}
+              className={fieldClass}
+            />
+          </label>
+        )}
+        {timing && (
+          <p className="mt-4 flex items-start gap-2 rounded-xl bg-surface-2 px-3 py-2.5 text-xs leading-relaxed text-primary-strong">
+            <CalendarDays className="mt-px size-4 shrink-0" aria-hidden />
+            {timing}
+          </p>
+        )}
+        <button
+          type="submit"
+          className="mt-5 h-12 w-full rounded-full bg-primary text-sm font-semibold text-white"
+        >
+          Salvar
+        </button>
+      </form>
+    </div>
+  );
+}

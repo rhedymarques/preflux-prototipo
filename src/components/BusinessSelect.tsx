@@ -1,6 +1,17 @@
-import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type KeyboardEvent,
+} from "react";
 import { Check, ChevronDown, Store } from "lucide-react";
-import { businesses, type BusinessId } from "../data/mockData";
+import { businesses as baseBusinesses, type Business, type BusinessId } from "../data/mockData";
+
+/** Lista de negócios disponíveis (inclui o negócio criado no onboarding). */
+export const BusinessListContext = createContext<Business[]>(baseBusinesses);
 
 export function BusinessSelect({
   value,
@@ -9,6 +20,7 @@ export function BusinessSelect({
   value: BusinessId;
   onChange: (id: BusinessId) => void;
 }) {
+  const businesses = useContext(BusinessListContext);
   const [open, setOpen] = useState(false);
   const [focusIdx, setFocusIdx] = useState(0);
   const listId = useId();
@@ -16,7 +28,7 @@ export function BusinessSelect({
   const wrapRef = useRef<HTMLDivElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
-  const current = businesses.find((b) => b.id === value)!;
+  const current = businesses.find((b) => b.id === value) ?? businesses[0];
 
   useEffect(() => {
     if (!open) return;
@@ -84,7 +96,10 @@ export function BusinessSelect({
           <span className="block text-[11px] font-medium text-muted">Meu negócio</span>
           <span className="block truncate text-[15px] font-semibold text-ink">{current.name}</span>
           <span className="sr-only">, </span>
-          <span className="block truncate text-xs text-muted">{current.segment}</span>
+          <span className="block truncate text-xs text-muted">
+            {current.custom ? "Meu negócio (criado agora) · " : ""}
+            {current.segment}
+          </span>
         </span>
         <ChevronDown
           aria-hidden
@@ -120,6 +135,7 @@ export function BusinessSelect({
                 <span className="min-w-0 flex-1">
                   <span className="block text-sm font-semibold text-ink">{b.name}</span>
                   <span className="block text-xs text-muted">
+                    {b.custom ? "Meu negócio (criado agora) · " : ""}
                     {b.segment}
                     {b.lowHistory && " · negócio novo"}
                   </span>

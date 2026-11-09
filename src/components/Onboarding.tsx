@@ -1,0 +1,504 @@
+import { useMemo, useState } from "react";
+import { PrefluxIcon, PrefluxWordmark } from "./PrefluxBrand";
+import {
+  ArrowLeft,
+  ArrowRight,
+  Building2,
+  Check,
+  FileSpreadsheet,
+  HandHeart,
+  Link2,
+  Plus,
+  ShieldCheck,
+  Sparkles,
+  Trash2,
+  Upload,
+} from "lucide-react";
+import { SEGMENTS, TENURES, buildCustomBusiness, type CustomProfile } from "../lib/customBusiness";
+import { formatBRL, formatShortDate, parseBRL } from "../lib/format";
+import { summarize } from "../lib/forecast";
+
+const steps = 5;
+
+interface BillRow {
+  id: string;
+  label: string;
+  amount: string;
+  day: number;
+}
+
+const defaultBills: BillRow[] = [
+  { id: "aluguel", label: "Aluguel", amount: "3.200,00", day: 5 },
+  { id: "fornecedor", label: "Fornecedor", amount: "4.800,00", day: 10 },
+  { id: "folha", label: "Folha de pagamento", amount: "5.500,00", day: 5 },
+];
+
+const toRows = (profile?: CustomProfile | null): BillRow[] =>
+  profile
+    ? profile.bills.map((b) => ({
+        id: b.id,
+        label: b.label,
+        amount: formatBRL(b.amount).replace("R$ ", ""),
+        day: b.day,
+      }))
+    : defaultBills;
+
+export function Onboarding({
+  onComplete,
+  onSkip,
+  initialProfile,
+}: {
+  onComplete: (profile: CustomProfile) => void;
+  onSkip: () => void;
+  initialProfile?: CustomProfile | null;
+}) {
+  const [step, setStep] = useState(1);
+  const [source, setSource] = useState<"connect" | "file" | "assist">("connect");
+  const [name, setName] = useState(initialProfile?.name ?? "");
+  const [segment, setSegment] = useState<CustomProfile["segment"]>(
+    initialProfile?.segment ?? "Bar e restaurante",
+  );
+  const [tenure, setTenure] = useState<CustomProfile["tenure"]>(
+    initialProfile?.tenure ?? "Mais de 2 anos",
+  );
+  const [bills, setBills] = useState<BillRow[]>(() => toRows(initialProfile));
+  const [skipBills, setSkipBills] = useState(false);
+  const [nameError, setNameError] = useState(false);
+
+  const profile: CustomProfile = useMemo(
+    () => ({
+      name: name.trim(),
+      segment,
+      tenure,
+      bills: skipBills
+        ? []
+        : bills
+            .map((b) => ({
+              id: b.id,
+              label: b.label.trim() || "Conta fixa",
+              amount: parseBRL(b.amount),
+              day: b.day,
+            }))
+            .filter((b) => b.amount > 0),
+    }),
+    [name, segment, tenure, bills, skipBills],
+  );
+
+  const next = () => {
+    if (step === 2 && !name.trim()) {
+      setNameError(true);
+      return;
+    }
+    if (step === steps) onComplete(profile);
+    else setStep((s) => s + 1);
+  };
+
+  const updateBill = (id: string, patch: Partial<BillRow>) => {
+    setSkipBills(false);
+    setBills((rows) => rows.map((r) => (r.id === id ? { ...r, ...patch } : r)));
+  };
+
+  return (
+    <div className="flex h-full flex-col bg-white">
+      <div className="flex h-14 shrink-0 items-center justify-between px-4">
+        <div className="flex items-center gap-1">
+          {step > 1 && (
+            <button
+              onClick={() => setStep((s) => s - 1)}
+              className="-ml-2 grid size-11 place-items-center rounded-full text-primary"
+              aria-label="Voltar"
+            >
+              <ArrowLeft className="size-5" />
+            </button>
+          )}
+          <span className="text-[11px] font-semibold uppercase tracking-[0.12em] text-muted">
+            Passo {step} de {steps}
+          </span>
+        </div>
+        <button
+          onClick={onSkip}
+          className="inline-flex min-h-11 items-center gap-1 rounded-full px-3 text-xs font-semibold text-primary hover:bg-surface-2"
+        >
+          Pular <ArrowRight className="size-3.5" aria-hidden />
+        </button>
+      </div>
+      <div className="h-1 bg-surface-3">
+        <span
+          className="block h-full bg-primary transition-all"
+          style={{ width: `${(step / steps) * 100}%` }}
+        />
+      </div>
+      <main className="no-scrollbar flex-1 overflow-y-auto px-5 py-6">
+        {step === 1 && <Welcome />}
+        {step === 2 && (
+          <AboutBusiness
+            name={name}
+            segment={segment}
+            tenure={tenure}
+            nameError={nameError}
+            onName={(v) => {
+              setName(v);
+              if (v.trim()) setNameError(false);
+            }}
+            onSegment={setSegment}
+            onTenure={setTenure}
+          />
+        )}
+        {step === 3 && <Sources source={source} onChange={setSource} />}
+        {step === 4 && (
+          <KnownBills
+            bills={bills}
+            onChange={updateBill}
+            onRemove={(id) => setBills((rows) => rows.filter((r) => r.id !== id))}
+            onAdd={() => {
+              setSkipBills(false);
+              setBills((rows) => [
+                ...rows,
+                { id: `conta-${Date.now()}`, label: "", amount: "", day: 15 },
+              ]);
+            }}
+          />
+        )}
+        {step === 5 && <Ready profile={profile} />}
+      </main>
+      <footer className="shrink-0 border-t border-line bg-white px-5 pb-5 pt-3">
+        <button
+          onClick={next}
+          className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-primary text-sm font-semibold text-white"
+        >
+          {step === 1 ? "Começar" : step === steps ? "Ver previsão" : "Continuar"}{" "}
+          <ArrowRight className="size-4" aria-hidden />
+        </button>
+        {step === 1 && (
+          <button
+            onClick={onSkip}
+            className="mt-1 min-h-11 w-full rounded-full text-xs font-semibold text-primary hover:bg-surface-2"
+          >
+            Já tenho conta (entrar na demonstração)
+          </button>
+        )}
+        {step === 4 && (
+          <button
+            onClick={() => {
+              setSkipBills(true);
+              setStep(5);
+            }}
+            className="mt-1 h-11 w-full text-xs font-semibold text-muted"
+          >
+            Pular por enquanto
+          </button>
+        )}
+        <p className="mt-3 text-center text-[11px] text-muted">
+          Protótipo · nenhuma conexão real é feita
+        </p>
+      </footer>
+    </div>
+  );
+}
+
+function Welcome() {
+  return (
+    <div className="flex min-h-[420px] flex-col items-center justify-center text-center">
+      <PrefluxIcon title="Ícone do Preflux" className="size-20" />
+      <PrefluxWordmark className="mt-6 text-[38px] tracking-[-.05em]" />
+      <h1 className="mt-5 text-[25px] font-bold leading-tight text-ink">
+        Antecipe cenários.
+        <br />
+        Decida com clareza.
+      </h1>
+      <p className="mt-3 max-w-[300px] text-sm leading-relaxed text-muted">
+        Entenda como seu caixa pode ficar e compare caminhos antes de agir.
+      </p>
+    </div>
+  );
+}
+
+function AboutBusiness({
+  name,
+  segment,
+  tenure,
+  nameError,
+  onName,
+  onSegment,
+  onTenure,
+}: {
+  name: string;
+  segment: CustomProfile["segment"];
+  tenure: CustomProfile["tenure"];
+  nameError: boolean;
+  onName: (v: string) => void;
+  onSegment: (v: CustomProfile["segment"]) => void;
+  onTenure: (v: CustomProfile["tenure"]) => void;
+}) {
+  return (
+    <div>
+      <Header
+        eyebrow="Primeiros passos"
+        title="Sobre o seu negócio"
+        text="Essas informações ajudam a deixar a previsão mais parecida com a sua realidade."
+      />
+      <div className="mt-7 space-y-4">
+        <label className="block text-xs font-semibold text-ink">
+          Nome do negócio
+          <input
+            value={name}
+            autoFocus
+            onChange={(e) => onName(e.target.value)}
+            placeholder="Ex.: Padaria da Ana"
+            aria-invalid={nameError}
+            aria-describedby={nameError ? "nome-erro" : undefined}
+            className={`${inputClass} ${nameError ? "border-risk" : "border-line"}`}
+          />
+        </label>
+        {nameError && (
+          <p id="nome-erro" className="-mt-2 text-xs font-semibold text-risk">
+            Informe o nome do negócio para continuar.
+          </p>
+        )}
+        <label className="block text-xs font-semibold text-ink">
+          Segmento
+          <select
+            value={segment}
+            onChange={(e) => onSegment(e.target.value as CustomProfile["segment"])}
+            className={`${inputClass} border-line bg-white`}
+          >
+            {SEGMENTS.map((o) => (
+              <option key={o}>{o}</option>
+            ))}
+          </select>
+        </label>
+        <label className="block text-xs font-semibold text-ink">
+          Há quanto tempo vende?
+          <select
+            value={tenure}
+            onChange={(e) => onTenure(e.target.value as CustomProfile["tenure"])}
+            className={`${inputClass} border-line bg-white`}
+          >
+            {TENURES.map((o) => (
+              <option key={o}>{o}</option>
+            ))}
+          </select>
+        </label>
+      </div>
+    </div>
+  );
+}
+
+function Sources({
+  source,
+  onChange,
+}: {
+  source: string;
+  onChange: (value: "connect" | "file" | "assist") => void;
+}) {
+  const cards = [
+    {
+      id: "connect",
+      Icon: Link2,
+      title: "Conectar maquininha ou banco",
+      text: "Maquininha A, Banco B e outros provedores genéricos.",
+      tag: "simulado",
+    },
+    {
+      id: "file",
+      Icon: FileSpreadsheet,
+      title: "Importar planilha (CSV/Excel)",
+      text: "Envie seu histórico de vendas e contas.",
+      tag: "baixar modelo",
+    },
+    {
+      id: "assist",
+      Icon: HandHeart,
+      title: "Preencher com ajuda da equipe Preflux",
+      text: "Nesta fase, nossa equipe ajuda a registrar vendas e contas.",
+      tag: "atendimento assistido",
+    },
+  ] as const;
+  return (
+    <div>
+      <Header
+        eyebrow="Seus dados"
+        title="De onde vêm seus dados?"
+        text="Escolha uma forma para começar. Você poderá adicionar outras depois."
+      />
+      <div className="mt-6 space-y-3">
+        {cards.map(({ id, Icon, title, text, tag }) => (
+          <button
+            key={id}
+            onClick={() => onChange(id)}
+            className={`w-full rounded-[20px] border p-4 text-left ${source === id ? "border-primary bg-surface-2 ring-1 ring-primary/20" : "border-line bg-white"}`}
+          >
+            <div className="flex items-start gap-3">
+              <span
+                className={`grid size-11 shrink-0 place-items-center rounded-xl ${source === id ? "bg-primary text-white" : "bg-surface-3 text-primary"}`}
+              >
+                <Icon className="size-5" />
+              </span>
+              <div className="flex-1">
+                <p className="text-sm font-semibold text-ink">{title}</p>
+                <p className="mt-1 text-xs leading-relaxed text-muted">{text}</p>
+                <span className="mt-2 inline-block text-[10px] font-bold uppercase tracking-wide text-primary">
+                  {tag}
+                </span>
+              </div>
+              {source === id && <Check className="size-5 text-primary" />}
+            </div>
+            {id === "file" && source === id && (
+              <span className="mt-3 flex min-h-16 items-center justify-center gap-2 rounded-xl border border-dashed border-primary/40 bg-white text-xs font-semibold text-primary">
+                <Upload className="size-4" /> Escolher arquivo
+              </span>
+            )}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function KnownBills({
+  bills,
+  onChange,
+  onRemove,
+  onAdd,
+}: {
+  bills: BillRow[];
+  onChange: (id: string, patch: Partial<BillRow>) => void;
+  onRemove: (id: string) => void;
+  onAdd: () => void;
+}) {
+  const total = bills.reduce((sum, b) => sum + parseBRL(b.amount), 0);
+  return (
+    <div>
+      <Header
+        eyebrow="Saídas previstas"
+        title="Contas que você já sabe"
+        text="Informe valor e dia do vencimento. Elas entram direto na sua previsão."
+      />
+      <div className="mt-6 space-y-3">
+        {bills.map((bill) => (
+          <fieldset key={bill.id} className="rounded-2xl border border-line bg-white p-3">
+            <legend className="sr-only">{bill.label || "Nova conta"}</legend>
+            <div className="flex items-center gap-2">
+              <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-surface-2 text-primary">
+                <Building2 className="size-5" aria-hidden />
+              </span>
+              <input
+                value={bill.label}
+                onChange={(e) => onChange(bill.id, { label: e.target.value })}
+                placeholder="Nome da conta"
+                aria-label="Nome da conta"
+                className="h-11 min-w-0 flex-1 rounded-xl px-2 text-sm font-semibold text-ink outline-none focus:bg-surface"
+              />
+              <button
+                type="button"
+                onClick={() => onRemove(bill.id)}
+                aria-label={`Remover ${bill.label || "conta"}`}
+                className="grid size-11 shrink-0 place-items-center rounded-full text-muted hover:bg-surface-2"
+              >
+                <Trash2 className="size-4" aria-hidden />
+              </button>
+            </div>
+            <div className="mt-2 grid grid-cols-[1fr_96px] gap-2">
+              <label className="block text-[11px] font-semibold text-muted">
+                Valor mensal
+                <span className="mt-1 flex h-11 items-center rounded-xl border border-line px-3 focus-within:border-primary">
+                  <span className="text-sm text-muted">R$</span>
+                  <input
+                    inputMode="decimal"
+                    value={bill.amount}
+                    onChange={(e) =>
+                      onChange(bill.id, { amount: e.target.value.replace(/[^\d.,]/g, "") })
+                    }
+                    placeholder="0,00"
+                    className="min-w-0 flex-1 bg-transparent px-2 text-sm font-semibold tabular-nums text-ink outline-none"
+                  />
+                </span>
+              </label>
+              <label className="block text-[11px] font-semibold text-muted">
+                Vence dia
+                <select
+                  value={bill.day}
+                  onChange={(e) => onChange(bill.id, { day: Number(e.target.value) })}
+                  className="mt-1 h-11 w-full rounded-xl border border-line bg-white px-2 text-sm font-semibold text-ink outline-none focus:border-primary"
+                >
+                  {Array.from({ length: 28 }, (_, i) => i + 1).map((d) => (
+                    <option key={d} value={d}>
+                      {String(d).padStart(2, "0")}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+          </fieldset>
+        ))}
+        <button
+          type="button"
+          onClick={onAdd}
+          className="flex min-h-12 w-full items-center justify-center gap-2 rounded-2xl border border-dashed border-line-strong text-sm font-semibold text-primary"
+        >
+          <Plus className="size-4" aria-hidden /> Adicionar conta
+        </button>
+        <p className="text-right text-xs text-muted">
+          Total por mês:{" "}
+          <span className="font-semibold tabular-nums text-ink">{formatBRL(total)}</span>
+        </p>
+      </div>
+    </div>
+  );
+}
+
+function Ready({ profile }: { profile: CustomProfile }) {
+  const preview = useMemo(() => {
+    const { business, data } = buildCustomBusiness(profile);
+    return { data, summary: summarize(business.forecast), level: business.status.level };
+  }, [profile]);
+  return (
+    <div className="flex min-h-[420px] flex-col items-center justify-center text-center">
+      <span className="relative grid size-20 place-items-center rounded-full bg-ok-soft text-ok">
+        <Sparkles className="size-8" aria-hidden />
+        <span className="absolute -right-1 -top-1 grid size-7 place-items-center rounded-full bg-ok text-white">
+          <Check className="size-4" aria-hidden />
+        </span>
+      </span>
+      <h1 className="mt-7 text-[27px] font-bold tracking-tight text-ink">
+        Sua primeira previsão está pronta
+      </h1>
+      <p className="mt-3 max-w-[300px] text-sm leading-relaxed text-muted">
+        Usamos as contas de {profile.name || "seu negócio"} e o ritmo de negócios parecidos para
+        mostrar os próximos 60 dias.
+      </p>
+      <dl className="mt-5 grid w-full grid-cols-2 gap-2 text-left">
+        <div className="rounded-2xl bg-surface p-3">
+          <dt className="text-[11px] text-muted">Saldo hoje (estimado)</dt>
+          <dd className="mt-1 text-sm font-bold tabular-nums text-ink">
+            {formatBRL(preview.data.currentBalance)}
+          </dd>
+        </div>
+        <div className="rounded-2xl bg-surface p-3">
+          <dt className="text-[11px] text-muted">Menor saldo previsto</dt>
+          <dd
+            className={`mt-1 text-sm font-bold tabular-nums ${preview.summary.min.central < 0 ? "text-risk" : "text-ink"}`}
+          >
+            {formatBRL(preview.summary.min.central)} · {formatShortDate(preview.summary.min.date)}
+          </dd>
+        </div>
+      </dl>
+      <div className="mt-5 flex items-center gap-2 rounded-full bg-surface-2 px-4 py-2 text-xs font-semibold text-primary">
+        <ShieldCheck className="size-4" aria-hidden /> Você pode ajustar tudo depois
+      </div>
+    </div>
+  );
+}
+
+function Header({ eyebrow, title, text }: { eyebrow: string; title: string; text: string }) {
+  return (
+    <header>
+      <p className="text-[11px] font-semibold uppercase tracking-[.12em] text-primary">{eyebrow}</p>
+      <h1 className="mt-2 text-[27px] font-bold tracking-tight text-ink">{title}</h1>
+      <p className="mt-2 text-sm leading-relaxed text-muted">{text}</p>
+    </header>
+  );
+}
+
+const inputClass =
+  "mt-2 h-12 w-full rounded-2xl border px-4 text-sm outline-none focus:border-primary";

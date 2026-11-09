@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   ArrowDown,
   ArrowRight,
@@ -24,8 +24,14 @@ import {
   formatSignedBRL,
 } from "../lib/format";
 import { summarize } from "../lib/forecast";
+import {
+  INSTALLMENT_STEPS,
+  installmentDailyDelta,
+  pixDailyDelta,
+  type InstallmentStep,
+} from "../lib/simulations";
 import { BusinessSelect } from "./BusinessSelect";
-import { ForecastChart } from "./ForecastChart";
+import { ForecastChart, SCENARIO_COLOR } from "./ForecastChart";
 import { InstallmentSimulator, PixSimulator } from "./Simulators";
 import {
   Card,
@@ -46,6 +52,8 @@ interface Props {
   onHorizonChange: (h: Horizon) => void;
   onOpenOption: (id: OptionId) => void;
   scrollTo: (id: string) => void;
+  /** Quantidade de lançamentos e contas pagas pelo usuário já refletidos na curva. */
+  userChanges?: number;
 }
 
 export function PrefluxHome({
@@ -55,8 +63,39 @@ export function PrefluxHome({
   onHorizonChange,
   onOpenOption,
   scrollTo,
+  userChanges = 0,
 }: Props) {
   const points = useMemo(() => business.forecast.slice(0, horizon), [business, horizon]);
+  const sim = business.simulation;
+  const defaultMax = INSTALLMENT_STEPS[
+    Math.max(INSTALLMENT_STEPS.indexOf(sim.currentMaxInstallments) - 1, 0)
+  ] as InstallmentStep;
+  const [pixDiscount, setPixDiscount] = useState(2);
+  const [maxInstallments, setMaxInstallments] = useState<InstallmentStep>(defaultMax);
+  // Último simulador tocado: a linha laranja aparece também no gráfico principal.
+  const [activeSim, setActiveSim] = useState<"pix" | "parcelas" | null>(null);
+  useEffect(() => {
+    setPixDiscount(2);
+    setMaxInstallments(defaultMax);
+    setActiveSim(null);
+    // Reinicia os testes ao trocar de negócio.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [business.id]);
+  const overlay = useMemo(() => {
+    if (!activeSim) return null;
+    const delta =
+      activeSim === "pix"
+        ? pixDailyDelta(sim, pixDiscount, horizon)
+        : installmentDailyDelta(sim, maxInstallments, horizon);
+    if (delta.every((d) => Math.round(d) === 0)) return null;
+    return {
+      values: points.map((p, i) => p.central + Math.round(delta[i])),
+      label:
+        activeSim === "pix"
+          ? `Com ${pixDiscount.toLocaleString("pt-BR", { minimumFractionDigits: 1 })}% de desconto no Pix`
+          : `Com até ${maxInstallments}× no cartão`,
+    };
+  }, [activeSim, sim, pixDiscount, maxInstallments, horizon, points]);
   const summary = useMemo(() => summarize(points), [points]);
   const status = statusStyles[business.status.level];
   const suggested = business.options.find((o) => o.id === business.suggestion.optionId)!;
@@ -109,7 +148,7 @@ export function PrefluxHome({
       </div>
 
       {/* 4. Previsão */}
-      <Card labelledBy="previsao-title">
+      <Card id="previsao" labelledBy="previsao-title">
         <div className="flex items-start justify-between gap-3">
           <div>
             <Eyebrow>Próximos dias</Eyebrow>
@@ -123,7 +162,12 @@ export function PrefluxHome({
           A linha mostra o cenário central. A área clara indica a variação possível.
         </p>
         <div className="mt-3" key={`${business.id}-${horizon}`}>
-          <ForecastChart points={points} businessName={business.name} />
+          <ForecastChart
+            points={points}
+            businessName={business.name}
+            scenario={overlay?.values}
+            scenarioLabel={overlay?.label}
+          />
         </div>
         <ul className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-muted">
           <li className="flex items-center gap-2">
@@ -141,10 +185,42 @@ export function PrefluxHome({
             />
             Dia mais apertado
           </li>
+          {overlay && (
+            <li className="flex items-center gap-2">
+              <svg aria-hidden width="20" height="4" className="overflow-visible">
+                <line
+                  x1="0"
+                  x2="20"
+                  y1="2"
+                  y2="2"
+                  stroke={SCENARIO_COLOR}
+                  strokeWidth="3"
+                  strokeDasharray="5 3"
+                />
+              </svg>
+              {overlay.label}
+            </li>
+          )}
         </ul>
+        {overlay && (
+          <button
+            type="button"
+            onClick={() => setActiveSim(null)}
+            className="mt-2 inline-flex min-h-11 items-center rounded-full border border-line px-3 text-xs font-semibold text-primary hover:bg-surface-2"
+          >
+            Ocultar simulação do gráfico
+          </button>
+        )}
         <p className="mt-2 text-[11px] text-muted">
           Toque no gráfico para ver o valor de cada dia.
         </p>
+        {userChanges > 0 && (
+          <p className="mt-3 rounded-xl bg-surface-2 px-3 py-2 text-xs font-medium text-primary-strong">
+            Inclui {userChanges} {userChanges === 1 ? "ação registrada" : "ações registradas"} por
+            você no Caixa diário. A curva e a variação possível mudam a partir da data de cada
+            movimento.
+          </p>
+        )}
       </Card>
 
       {/* 5. Situação */}
@@ -278,12 +354,13 @@ export function PrefluxHome({
             const opt = business.options.find((o) => o.id === id)!;
             const content = getOptionContent(id, business);
             const rec = opt.recommended;
+            const blocked = id === "promocao" && business.promotion.status === "blocked";
             return (
               <li key={id}>
                 <button
                   type="button"
                   onClick={() => onOpenOption(id)}
-                  aria-label={`${content.title}. ${rec ? "Opção indicada." : "Não indicada."} Efeito estimado ${
+                  aria-label={`${content.title}. ${rec ? "Opção indicada." : blocked ? "Não indicada neste momento." : "Não indicada."} Efeito estimado ${
                     opt.effect ? formatSignedBRL(opt.effect) : "sem mudança"
                   }. Ver detalhes.`}
                   className={`group w-full rounded-2xl border p-3.5 text-left transition ${
@@ -312,6 +389,11 @@ export function PrefluxHome({
                             Indicada
                           </span>
                         )}
+                        {blocked && (
+                          <span className="rounded-full bg-warn-soft px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-warn">
+                            Não indicada neste momento
+                          </span>
+                        )}
                       </div>
                       <p className="mt-0.5 text-xs leading-snug text-muted">{content.short}</p>
                     </div>
@@ -329,7 +411,7 @@ export function PrefluxHome({
                   {!rec && (
                     <p className="mt-2.5 border-t border-line pt-2 text-xs leading-snug text-muted">
                       <span className="font-semibold text-ink/75">Por que não foi indicada: </span>
-                      {opt.why}
+                      {blocked ? business.promotion.blockedReason : opt.why}
                     </p>
                   )}
                 </button>
@@ -340,8 +422,24 @@ export function PrefluxHome({
       </section>
 
       {/* 9 e 10. Simuladores */}
-      <PixSimulator key={`pix-${business.id}`} business={business} />
-      <InstallmentSimulator key={`parc-${business.id}`} business={business} />
+      <PixSimulator
+        business={business}
+        horizon={horizon}
+        discount={pixDiscount}
+        onDiscountChange={(v) => {
+          setPixDiscount(v);
+          setActiveSim("pix");
+        }}
+      />
+      <InstallmentSimulator
+        business={business}
+        horizon={horizon}
+        maxInstallments={maxInstallments}
+        onMaxChange={(v) => {
+          setMaxInstallments(v);
+          setActiveSim("parcelas");
+        }}
+      />
 
       {/* 11. Acordeão */}
       <MethodAccordion />

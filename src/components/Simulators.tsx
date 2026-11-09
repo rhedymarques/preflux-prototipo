@@ -1,13 +1,18 @@
-import { useState, type ReactNode } from "react";
-import { ArrowRight } from "lucide-react";
+import { useMemo, type ReactNode } from "react";
+import { ArrowRight, TriangleAlert } from "lucide-react";
 import type { Business, StatusLevel } from "../data/mockData";
-import { formatBRL, formatPercent, formatSignedBRL } from "../lib/format";
+import { formatBRL, formatPercent, formatShortDate, formatSignedBRL } from "../lib/format";
 import {
   INSTALLMENT_STEPS,
+  installmentDailyDelta,
+  pixDailyDelta,
+  pixMarginLimit,
+  scenarioMetrics,
   simulateInstallments,
   simulatePix,
   type InstallmentStep,
 } from "../lib/simulations";
+import { ForecastChart } from "./ForecastChart";
 import { Card, Eyebrow, SectionTitle, statusStyles } from "./ui";
 
 function Verdict({ level, children }: { level: StatusLevel | "neutral"; children: ReactNode }) {
@@ -33,64 +38,159 @@ function Verdict({ level, children }: { level: StatusLevel | "neutral"; children
   );
 }
 
-function BeforeAfter({ label, before, after }: { label: string; before: string; after: string }) {
+function BeforeAfter({
+  label,
+  before,
+  after,
+  negative,
+  flush,
+}: {
+  label: string;
+  before: string;
+  after: string;
+  negative?: boolean;
+  flush?: boolean;
+}) {
   return (
-    <div className="flex items-center justify-between gap-2 py-2">
+    <div className={`flex items-center justify-between gap-2 ${flush ? "" : "py-2"}`}>
       <span className="text-[13px] text-muted">{label}</span>
-      <span className="flex items-center gap-1.5 text-[13px] tabular-nums">
+      <span className="flex shrink-0 items-center gap-1.5 text-[13px] tabular-nums">
         <span className="text-muted">{before}</span>
         <ArrowRight aria-label="passa para" className="size-3.5 text-muted" />
-        <span className="font-semibold text-ink">{after}</span>
+        <span className={`font-semibold ${negative ? "text-risk" : "text-ink"}`}>{after}</span>
       </span>
     </div>
   );
 }
 
-function Bar({
+function ScenarioPanel({
+  business,
+  horizon,
+  delta,
+  costLabel,
+  monthlyCost,
   label,
-  value,
-  max,
-  tone,
-  sign,
+  note,
 }: {
+  business: Business;
+  horizon: 30 | 60;
+  delta: number[];
+  costLabel: string;
+  monthlyCost: number;
   label: string;
-  value: number;
-  max: number;
-  tone: string;
-  sign: string;
+  note?: string;
 }) {
-  const pct = max > 0 ? Math.max((Math.abs(value) / max) * 100, value !== 0 ? 3 : 0) : 0;
+  const points = useMemo(() => business.forecast.slice(0, horizon), [business, horizon]);
+  const m = useMemo(() => scenarioMetrics(points, delta), [points, delta]);
+  const neutral = delta.every((d) => Math.round(d) === 0);
   return (
-    <div>
-      <div className="flex items-baseline justify-between gap-2">
-        <span className="text-[13px] text-ink">{label}</span>
-        <span className="text-sm font-semibold tabular-nums text-ink">
-          {value === 0 ? formatBRL(0) : `${sign}${formatBRL(Math.abs(value))}`}
-        </span>
-      </div>
-      <div className="mt-1.5 h-2.5 overflow-hidden rounded-full bg-surface-2" aria-hidden>
-        <div
-          className={`h-full rounded-full transition-[width] duration-300 ${tone}`}
-          style={{ width: `${pct}%` }}
+    <div className="mt-4 rounded-2xl border border-line bg-surface p-3.5" aria-live="polite">
+      <p className="text-[11px] font-semibold uppercase tracking-[0.1em] text-muted">
+        Antes → depois · no seu caixa em {horizon} dias
+      </p>
+      <div className="mt-1 divide-y divide-line">
+        <BeforeAfter
+          label="Menor saldo no período"
+          before={formatBRL(m.before.min.central)}
+          after={formatBRL(m.next.min.central)}
+          negative={m.next.min.central < 0}
         />
+        <BeforeAfter
+          label={`Saldo ao fim de ${horizon} dias`}
+          before={formatBRL(m.before.end.central)}
+          after={formatBRL(m.next.end.central)}
+          negative={m.next.end.central < 0}
+        />
+        <div className="py-2">
+          <BeforeAfter
+            label="Efeito líquido no saldo"
+            before={formatBRL(0)}
+            after={formatSignedBRL(m.netAtEnd)}
+            negative={m.netAtEnd < 0}
+            flush
+          />
+          <dl className="mt-1.5 grid grid-cols-2 gap-2">
+            <div className="rounded-xl bg-white p-2.5">
+              <dt className="text-[11px] leading-tight text-muted">
+                Fôlego imediato · dia mais apertado ({formatShortDate(m.before.min.date)})
+              </dt>
+              <dd className="mt-1 text-sm font-semibold tabular-nums text-ink">
+                {formatSignedBRL(m.boostAtTight)}
+              </dd>
+            </div>
+            <div className="rounded-xl bg-white p-2.5">
+              <dt className="text-[11px] leading-tight text-muted">{costLabel}</dt>
+              <dd className="mt-1 text-sm font-semibold tabular-nums text-ink">
+                {monthlyCost > 0
+                  ? `−${formatBRL(monthlyCost)}`
+                  : monthlyCost < 0
+                    ? `+${formatBRL(-monthlyCost)}`
+                    : formatBRL(0)}
+                <span className="text-[11px] font-medium text-muted"> /mês</span>
+              </dd>
+            </div>
+          </dl>
+        </div>
       </div>
+      <div className="mt-3 rounded-xl bg-white p-2">
+        <ForecastChart
+          points={points}
+          businessName={business.name}
+          scenario={neutral ? undefined : m.after.map((p) => p.central)}
+          scenarioLabel={label}
+          height={164}
+        />
+        <ul className="mt-1 flex flex-wrap gap-x-4 gap-y-1 px-1 text-[11px] text-muted">
+          <li className="flex items-center gap-1.5">
+            <span aria-hidden className="h-[3px] w-4 rounded-full bg-primary" /> Previsão atual
+          </li>
+          <li className="flex items-center gap-1.5">
+            <svg aria-hidden width="18" height="4" className="overflow-visible">
+              <line
+                x1="0"
+                x2="18"
+                y1="2"
+                y2="2"
+                stroke="#EF8D2A"
+                strokeWidth="3"
+                strokeDasharray="5 3"
+              />
+            </svg>
+            {label}
+          </li>
+        </ul>
+      </div>
+      {note && <p className="mt-2 text-xs leading-relaxed text-muted">{note}</p>}
     </div>
   );
 }
 
-export function PixSimulator({ business }: { business: Business }) {
-  const [discount, setDiscount] = useState(2);
-  const r = simulatePix(business.simulation, discount);
-  const max = Math.max(r.earlyMoney, r.discountCost, 1);
+export function PixSimulator({
+  business,
+  horizon,
+  discount,
+  onDiscountChange,
+}: {
+  business: Business;
+  horizon: 30 | 60;
+  discount: number;
+  onDiscountChange: (value: number) => void;
+}) {
+  const p = business.simulation;
+  const r = simulatePix(p, discount);
+  const delta = useMemo(() => pixDailyDelta(p, discount, horizon), [p, discount, horizon]);
   const fill = (discount / 6) * 100;
   const label = `${discount.toLocaleString("pt-BR", { minimumFractionDigits: 1 })}%`;
+  const overMargin = discount > pixMarginLimit(p);
 
   return (
     <Card id="teste-pix" labelledBy="pix-title">
       <Eyebrow>Teste uma mudança</Eyebrow>
       <SectionTitle id="pix-title">Oferecer desconto no Pix</SectionTitle>
       <p className="mt-1.5 text-sm leading-relaxed text-muted">
-        Veja se receber mais vendas na hora compensa dar um desconto a quem paga no Pix.
+        Parte de quem paga no crédito, débito ou dinheiro passa para o Pix. Só quem vinha do crédito
+        traz dinheiro antes (era D+30). Em troca, todo pagamento no Pix passa a ter desconto. A
+        adesão cresce aos poucos nas primeiras 4 semanas.
       </p>
 
       <div className="mt-4 flex items-end justify-between">
@@ -108,7 +208,7 @@ export function PixSimulator({ business }: { business: Business }) {
         max={6}
         step={0.5}
         value={discount}
-        onChange={(e) => setDiscount(Number(e.target.value))}
+        onChange={(e) => onDiscountChange(Number(e.target.value))}
         aria-valuetext={`${label} de desconto no Pix`}
         className="range mt-2"
         style={{ ["--fill" as string]: `${fill}%` }}
@@ -119,51 +219,25 @@ export function PixSimulator({ business }: { business: Business }) {
         <span>6%</span>
       </div>
 
-      <div className="mt-4 rounded-2xl border border-line bg-surface p-3.5">
-        <p className="text-[11px] font-semibold uppercase tracking-[0.1em] text-muted">
-          Antes e depois · por mês
+      {overMargin && (
+        <p
+          role="alert"
+          className="mt-3 flex items-start gap-2 rounded-xl border border-[#E8C547] bg-[#FFF8D6] px-3 py-2.5 text-[13px] font-medium leading-snug text-[#6B4E00]"
+        >
+          <TriangleAlert aria-hidden className="mt-0.5 size-4 shrink-0" strokeWidth={2.4} />
+          Atenção: este desconto consome boa parte da margem e reduz o saldo ao fim de 60 dias.
         </p>
-        <div className="mt-1 divide-y divide-line">
-          <BeforeAfter
-            label="Vendas pagas no Pix"
-            before={formatPercent(r.pixBefore)}
-            after={formatPercent(r.pixAfter)}
-          />
-          <BeforeAfter
-            label="Entra na hora"
-            before={formatBRL(r.pixBefore * business.simulation.monthlySales)}
-            after={formatBRL(r.pixAfter * business.simulation.monthlySales)}
-          />
-        </div>
-        <div className="mt-3 space-y-3">
-          <Bar
-            label="Dinheiro que entra antes"
-            value={r.earlyMoney}
-            max={max}
-            tone="bg-primary"
-            sign="+"
-          />
-          <Bar
-            label="Custo do desconto"
-            value={r.discountCost}
-            max={max}
-            tone="bg-accent"
-            sign="−"
-          />
-        </div>
-        <p className="mt-3 text-xs leading-relaxed text-muted">
-          Taxa de cartão evitada:{" "}
-          <span className="font-medium text-ink">{formatSignedBRL(r.feeSaved)}</span> · Custo
-          líquido: <span className="font-medium text-ink">{formatBRL(Math.max(r.netCost, 0))}</span>
-          {r.earlyMoney > 0 && (
-            <>
-              {" "}
-              ({formatPercent(Math.max(r.costPerReal, 0), 1)} do valor adiantado; antecipar custa
-              cerca de 2%)
-            </>
-          )}
-        </p>
-      </div>
+      )}
+
+      <ScenarioPanel
+        business={business}
+        horizon={horizon}
+        delta={delta}
+        label={`Com ${label} no Pix`}
+        costLabel="Custo do desconto (menos a taxa evitada)"
+        monthlyCost={Math.round(r.netCost)}
+        note={`Vendas no Pix: ${formatPercent(r.pixBefore)} → ${formatPercent(r.pixAfter)}. Margem do negócio: ${formatPercent(p.margin)}.`}
+      />
       <div className="mt-3">
         <Verdict level={r.level}>{r.verdict}</Verdict>
       </div>
@@ -171,21 +245,35 @@ export function PixSimulator({ business }: { business: Business }) {
   );
 }
 
-export function InstallmentSimulator({ business }: { business: Business }) {
-  const current = business.simulation.currentMaxInstallments;
-  const [idx, setIdx] = useState(() => Math.max(INSTALLMENT_STEPS.indexOf(current) - 1, 0));
-  const value = INSTALLMENT_STEPS[idx] as InstallmentStep;
-  const r = simulateInstallments(business.simulation, value);
+export function InstallmentSimulator({
+  business,
+  horizon,
+  maxInstallments,
+  onMaxChange,
+}: {
+  business: Business;
+  horizon: 30 | 60;
+  maxInstallments: InstallmentStep;
+  onMaxChange: (value: InstallmentStep) => void;
+}) {
+  const p = business.simulation;
+  const current = p.currentMaxInstallments;
+  const idx = INSTALLMENT_STEPS.indexOf(maxInstallments);
+  const r = simulateInstallments(p, maxInstallments);
+  const delta = useMemo(
+    () => installmentDailyDelta(p, maxInstallments, horizon),
+    [p, maxInstallments, horizon],
+  );
   const fill = (idx / (INSTALLMENT_STEPS.length - 1)) * 100;
-  const text = value === 1 ? "Só à vista (1×)" : `Até ${value}×`;
+  const text = maxInstallments === 1 ? "Só à vista (1×)" : `Até ${maxInstallments}×`;
 
   return (
     <Card id="teste-parcelas" labelledBy="parcelas-title">
       <Eyebrow>Teste uma mudança</Eyebrow>
       <SectionTitle id="parcelas-title">Ajustar parcelas das vendas</SectionTitle>
       <p className="mt-1.5 text-sm leading-relaxed text-muted">
-        Menos parcelas podem trazer dinheiro antes, mas alguns clientes podem deixar de comprar.
-        Compare os dois efeitos.
+        Menos parcelas trazem o dinheiro antes, mas alguns clientes podem deixar de comprar. A
+        mudança vale para novas vendas, então só aparece no caixa a partir de 30 dias.
       </p>
 
       <div className="mt-4 flex items-end justify-between">
@@ -196,7 +284,7 @@ export function InstallmentSimulator({ business }: { business: Business }) {
           htmlFor="parcelas-range"
           className="text-2xl font-semibold tabular-nums text-primary"
         >
-          {value}×
+          {maxInstallments}×
         </output>
       </div>
       <input
@@ -206,8 +294,8 @@ export function InstallmentSimulator({ business }: { business: Business }) {
         max={INSTALLMENT_STEPS.length - 1}
         step={1}
         value={idx}
-        onChange={(e) => setIdx(Number(e.target.value))}
-        aria-valuetext={`${text} no cartão${value === current ? ", condição atual" : ""}`}
+        onChange={(e) => onMaxChange(INSTALLMENT_STEPS[Number(e.target.value)])}
+        aria-valuetext={`${text} no cartão${maxInstallments === current ? ", condição atual" : ""}`}
         className="range mt-2"
         style={{ ["--fill" as string]: `${fill}%` }}
       />
@@ -226,41 +314,21 @@ export function InstallmentSimulator({ business }: { business: Business }) {
         ))}
       </div>
 
-      <div className="mt-4 rounded-2xl border border-line bg-surface p-3.5">
-        <p className="text-[11px] font-semibold uppercase tracking-[0.1em] text-muted">
-          Vendas parceladas · por mês
-        </p>
-        <div className="mt-1 divide-y divide-line">
-          <BeforeAfter
-            label="Entra no primeiro mês"
-            before={formatBRL(r.firstMonthBefore)}
-            after={formatBRL(r.firstMonthAfter)}
-          />
-        </div>
-        <dl className="mt-2 grid grid-cols-2 gap-2">
-          <div className="rounded-xl bg-white p-2.5">
-            <dt className="text-[11px] leading-tight text-muted">Dinheiro que chega antes</dt>
-            <dd className="mt-1 text-sm font-semibold tabular-nums text-ink">
-              {formatSignedBRL(r.earlyMoney)}
-            </dd>
-          </div>
-          <div className="rounded-xl bg-white p-2.5">
-            <dt className="text-[11px] leading-tight text-muted">
-              {r.salesChange < 0
-                ? "Vendas que podem deixar de acontecer"
-                : "Vendas a mais estimadas"}
-            </dt>
-            <dd className="mt-1 text-sm font-semibold tabular-nums text-ink">
-              {formatSignedBRL(r.salesChange)}
-            </dd>
-          </div>
-        </dl>
-        <p className="mt-2 text-xs leading-relaxed text-muted">
-          Efeito no lucro do mês:{" "}
-          <span className="font-medium text-ink">{formatSignedBRL(r.marginChange)}</span> (margem de{" "}
-          {formatPercent(business.simulation.margin)}).
-        </p>
-      </div>
+      <ScenarioPanel
+        business={business}
+        horizon={horizon}
+        delta={delta}
+        label={`Com até ${maxInstallments}× no cartão`}
+        costLabel={
+          r.marginChange < 0
+            ? "Custo da conversão (vendas perdidas × margem)"
+            : "Lucro extra estimado"
+        }
+        monthlyCost={Math.round(-r.marginChange)}
+        note={`Vendas parceladas: ${formatSignedBRL(r.salesChange)} por mês · entra no 1º mês: ${formatBRL(
+          r.firstMonthBefore,
+        )} → ${formatBRL(r.firstMonthAfter)}.`}
+      />
       <div className="mt-3">
         <Verdict level={r.level}>{r.verdict}</Verdict>
       </div>

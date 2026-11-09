@@ -53,3 +53,16 @@ export function formatDayLabel(iso: string) {
 export function formatLongDate(iso: string) {
   return longFmt.format(toDate(iso));
 }
+
+/** Converte "1.234,56" ou "1234.56" em número. */
+export function parseBRL(text: string) {
+  const clean = text.replace(/[^\d.,]/g, "");
+  if (!clean) return 0;
+  const normalized = clean.includes(",")
+    ? clean.replace(/\./g, "").replace(",", ".")
+    : /^\d{1,3}(\.\d{3})+$/.test(clean)
+      ? clean.replace(/\./g, "")
+      : clean;
+  const value = Number(normalized);
+  return Number.isFinite(value) ? Math.round(value * 100) / 100 : 0;
+}

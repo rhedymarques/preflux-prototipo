@@ -4,15 +4,23 @@ import { formatAxisBRL, formatBRL, formatDayLabel, formatShortDate } from "../li
 import { niceTicks, summarize } from "../lib/forecast";
 import { useElementWidth } from "./useElementWidth";
 
-const HEIGHT = 208;
 const PAD = { top: 14, right: 10, bottom: 26, left: 52 };
+
+export const SCENARIO_COLOR = "#EF8D2A";
 
 export function ForecastChart({
   points,
   businessName,
+  scenario,
+  scenarioLabel = "Com o ajuste simulado",
+  height: HEIGHT = 208,
 }: {
   points: ForecastPoint[];
   businessName: string;
+  /** Saldo central de um cenário simulado, desenhado como linha laranja tracejada. */
+  scenario?: number[];
+  scenarioLabel?: string;
+  height?: number;
 }) {
   const [wrapRef, width] = useElementWidth<HTMLDivElement>();
   const [active, setActive] = useState<number | null>(null);
@@ -25,11 +33,11 @@ export function ForecastChart({
   const innerH = HEIGHT - PAD.top - PAD.bottom;
 
   const { ticks, yMin, yMax } = useMemo(() => {
-    const lo = Math.min(0, ...points.map((p) => p.lower));
-    const hi = Math.max(0, ...points.map((p) => p.upper));
-    const t = niceTicks(lo, hi, 4);
+    const lo = Math.min(0, ...points.map((p) => p.lower), ...(scenario ?? []));
+    const hi = Math.max(0, ...points.map((p) => p.upper), ...(scenario ?? []));
+    const t = niceTicks(lo, hi, HEIGHT < 180 ? 3 : 4);
     return { ticks: t, yMin: t[0], yMax: t[t.length - 1] };
-  }, [points]);
+  }, [points, scenario, HEIGHT]);
 
   const x = (i: number) => PAD.left + (i / Math.max(n - 1, 1)) * innerW;
   const y = (v: number) => PAD.top + (1 - (v - yMin) / (yMax - yMin || 1)) * innerH;
@@ -46,6 +54,10 @@ export function ForecastChart({
       })
       .join("") +
     "Z";
+
+  const scenarioPath = scenario
+    ?.map((v, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${y(v).toFixed(1)}`)
+    .join("");
 
   const step = n > 31 ? 10 : 5;
   const xTicks = points.map((_, i) => i).filter((i) => i % step === 0);
@@ -74,9 +86,14 @@ export function ForecastChart({
   const tipLeft = active !== null ? Math.min(Math.max(x(active) - 78, 4), width - 160) : 0;
   const tipAbove = ap ? y(ap.upper) > 70 : true;
 
+  const scenarioEnd = scenario?.[scenario.length - 1];
   const ariaLabel = `Gráfico da previsão de caixa de ${businessName} para ${n} dias. Saldo previsto ao fim: ${formatBRL(
     summary.end.central,
-  )}. Menor saldo: ${formatBRL(summary.min.central)} em ${formatShortDate(summary.min.date)}.`;
+  )}. Menor saldo: ${formatBRL(summary.min.central)} em ${formatShortDate(summary.min.date)}.${
+    scenarioEnd !== undefined
+      ? ` Linha tracejada laranja: ${scenarioLabel.toLowerCase()}, saldo ao fim de ${formatBRL(scenarioEnd)}.`
+      : ""
+  }`;
 
   return (
     <div ref={wrapRef} className="relative -mx-1 select-none">
@@ -153,6 +170,18 @@ export function ForecastChart({
           pathLength={1}
         />
 
+        {scenarioPath && (
+          <path
+            d={scenarioPath}
+            fill="none"
+            stroke={SCENARIO_COLOR}
+            strokeWidth={2.75}
+            strokeDasharray="6 5"
+            strokeLinejoin="round"
+            strokeLinecap="round"
+          />
+        )}
+
         {/* Dia mais apertado */}
         <circle
           cx={x(summary.minIdx)}
@@ -200,7 +229,7 @@ export function ForecastChart({
       {ap && (
         <div
           className="pointer-events-none absolute z-10 w-[156px] rounded-xl border border-line bg-white/95 px-3 py-2 shadow-lg backdrop-blur"
-          style={{ left: tipLeft, top: tipAbove ? 2 : HEIGHT - 96 }}
+          style={{ left: tipLeft, top: tipAbove ? 2 : Math.max(HEIGHT - (scenario ? 116 : 96), 2) }}
         >
           <p className="text-[11px] font-medium text-muted">{formatDayLabel(ap.date)}</p>
           <p
@@ -211,6 +240,11 @@ export function ForecastChart({
           <p className="mt-0.5 text-[10px] leading-tight text-muted tabular-nums">
             Variação: {formatAxisBRL(ap.lower)} a {formatAxisBRL(ap.upper)}
           </p>
+          {scenario && active !== null && (
+            <p className="mt-1 border-t border-line pt-1 text-[11px] font-semibold tabular-nums text-accent-strong">
+              Com o ajuste: {formatBRL(scenario[active])}
+            </p>
+          )}
         </div>
       )}
 
@@ -218,7 +252,9 @@ export function ForecastChart({
         {ap
           ? `${formatDayLabel(ap.date)}: saldo previsto ${formatBRL(ap.central)}, variação possível de ${formatBRL(
               ap.lower,
-            )} a ${formatBRL(ap.upper)}.`
+            )} a ${formatBRL(ap.upper)}.${
+              scenario && active !== null ? ` Com o ajuste: ${formatBRL(scenario[active])}.` : ""
+            }`
           : "Use as setas esquerda e direita para percorrer os dias."}
       </p>
     </div>

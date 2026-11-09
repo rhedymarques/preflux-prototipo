@@ -1,0 +1,195 @@
+import {
+  businesses,
+  generateSeries,
+  getOptionContent,
+  makeOperationalData,
+  seriesConfig,
+  type BaseBusinessId,
+  type Business,
+  type BusinessOption,
+  type OperationalData,
+  type OptionId,
+  type Reason,
+} from "../data/mockData";
+import { formatBRL, formatShortDate } from "./format";
+import { genericStatus, levelOf, summarize } from "./forecast";
+
+export const SEGMENTS = [
+  "Bar e restaurante",
+  "Loja de roupas",
+  "Mercado de bairro",
+  "Alimentação",
+  "Outro",
+] as const;
+
+export const TENURES = ["Menos de 6 meses", "De 6 meses a 2 anos", "Mais de 2 anos"] as const;
+
+export interface CustomBill {
+  id: string;
+  label: string;
+  amount: number;
+  day: number;
+}
+
+export interface CustomProfile {
+  name: string;
+  segment: (typeof SEGMENTS)[number];
+  tenure: (typeof TENURES)[number];
+  bills: CustomBill[];
+}
+
+export const CUSTOM_LABEL = "Meu negócio (criado agora)";
+
+const templateBySegment: Record<CustomProfile["segment"], BaseBusinessId> = {
+  "Bar e restaurante": "bar",
+  "Loja de roupas": "loja",
+  "Mercado de bairro": "mercado",
+  Alimentação: "cafe",
+  Outro: "cafe",
+};
+
+const sigmaByTenure: Record<CustomProfile["tenure"], number> = {
+  "Menos de 6 meses": 1.3,
+  "De 6 meses a 2 anos": 1,
+  "Mais de 2 anos": 0.8,
+};
+
+/**
+ * Monta um negócio a partir do onboarding. O ritmo de vendas vem de negócios parecidos
+ * do mesmo segmento; as contas fixas e o vencimento são exatamente os informados.
+ */
+export function buildCustomBusiness(profile: CustomProfile): {
+  business: Business;
+  data: OperationalData;
+} {
+  const templateId = templateBySegment[profile.segment];
+  const template = businesses.find((b) => b.id === templateId)!;
+  const bills = profile.bills.filter((b) => b.amount > 0);
+  const params = {
+    ...seriesConfig[templateId],
+    sigma: seriesConfig[templateId].sigma * sigmaByTenure[profile.tenure],
+    scheduled: bills.map((b) => ({
+      label: b.label,
+      dayOfMonth: Math.min(28, Math.max(1, Math.round(b.day))),
+      amount: -b.amount,
+    })),
+  };
+  const forecast = generateSeries(params);
+  const summary = summarize(forecast);
+  const level = levelOf(forecast);
+  const totalBills = bills.reduce((sum, b) => sum + b.amount, 0);
+  const largest = [...bills].sort((a, b) => b.amount - a.amount)[0];
+  const monthly = template.simulation.monthlySales;
+  const lowHistory = profile.tenure === "Menos de 6 meses";
+  const name = profile.name.trim() || "Meu negócio";
+
+  const reasons: Reason[] = [
+    {
+      icon: "calendar",
+      title: bills.length
+        ? `Suas contas fixas somam ${formatBRL(totalBills)} por mês`
+        : "Nenhuma conta fixa foi informada",
+      detail: bills.length
+        ? bills.map((b) => `${b.label} no dia ${b.day}`).join(", ") + "."
+        : "Adicione aluguel, fornecedor e folha para deixar a previsão mais fiel.",
+    },
+    {
+      icon: "trendDown",
+      title: `O dia mais apertado tende a ser ${formatShortDate(summary.min.date)}`,
+      detail: largest
+        ? `É quando as saídas se concentram. A maior conta é ${largest.label.toLowerCase()} (${formatBRL(largest.amount)}).`
+        : "O saldo segue o ritmo esperado de vendas e gastos do dia a dia.",
+    },
+    lowHistory
+      ? {
+          icon: "sprout",
+          title: "Previsão baseada em negócios parecidos",
+          detail:
+            "Ainda não há histórico suficiente; por isso a área clara do gráfico é mais larga.",
+        }
+      : {
+          icon: "card",
+          title: "Parte das vendas no cartão entra depois",
+          detail: "O crédito costuma cair em 30 dias, então a venda de hoje vira saldo mais tarde.",
+        },
+  ];
+
+  const promoBlockedReason =
+    templateId === "mercado"
+      ? "Mercado de bairro trabalha com margem curta: um desconto pode levar quase todo o lucro da venda e tirar mais dinheiro do caixa do que trazer."
+      : lowHistory
+        ? "Seu negócio ainda tem pouco histórico de vendas. Sem esses dados, não dá para saber se a promoção traria clientes novos ou só reduziria o valor de cada venda."
+        : undefined;
+  const recommended: OptionId =
+    level === "risk"
+      ? largest
+        ? "fornecedor"
+        : "antecipar"
+      : level === "attention"
+        ? "gastos"
+        : promoBlockedReason
+          ? "manter"
+          : "promocao";
+  const effects: Record<OptionId, number> = {
+    antecipar: Math.round(monthly * 0.06),
+    pixParcelas: Math.round(monthly * 0.02),
+    promocao: Math.round(monthly * 0.03),
+    fornecedor: Math.round((largest?.amount ?? 0) * 0.5),
+    gastos: Math.round(monthly * 0.015),
+    manter: 0,
+  };
+  const whys: Record<OptionId, string> = {
+    antecipar: "Traz dinheiro rápido, mas tem custo de taxa e reduz as entradas do mês seguinte.",
+    pixParcelas: "O efeito é gradual: vale só para novas vendas.",
+    promocao: "Pode trazer movimento, mas depende da resposta dos clientes.",
+    fornecedor: largest
+      ? `Dividir ou adiar parte de ${largest.label.toLowerCase()} espalha a maior saída do mês.`
+      : "Sem uma conta de fornecedor informada, o efeito é difícil de estimar.",
+    gastos: "Reduz saídas que você controla, sem depender de vendas novas.",
+    manter:
+      level === "positive"
+        ? "O saldo segue positivo no cenário central."
+        : "Sem mudanças, o aperto previsto continua.",
+  };
+  const options: BusinessOption[] = (Object.keys(effects) as OptionId[]).map((id) => ({
+    id,
+    effect: effects[id],
+    recommended: id === recommended,
+    why: whys[id],
+  }));
+
+  const business: Business = {
+    ...template,
+    id: "custom",
+    templateId,
+    custom: true,
+    name,
+    segment: profile.segment,
+    lowHistory,
+    status: genericStatus(level),
+    reasons,
+    options,
+    suggestion: { optionId: recommended, headline: "", why: whys[recommended] },
+    supplierLabel: "fornecedor",
+    promotion: {
+      ...template.promotion,
+      status: promoBlockedReason ? "blocked" : "possible",
+      blockedReason: promoBlockedReason,
+    },
+    forecast,
+  };
+  business.suggestion.headline = getOptionContent(recommended, business).title;
+
+  const data = makeOperationalData({
+    id: "custom",
+    templateId,
+    monthlySales: monthly,
+    params,
+    forecast,
+    owner: "",
+    pending: [],
+    balanceChange: 0,
+    seed: 909,
+  });
+  return { business, data };
+}

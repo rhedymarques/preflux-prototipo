@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   BatteryFull,
   Bell,
@@ -7,37 +7,96 @@ import {
   House,
   ReceiptText,
   Signal,
+  TrendingUp,
   Wifi,
   X,
   type LucideIcon,
 } from "lucide-react";
-import { businesses, type BusinessId, type OptionId } from "./data/mockData";
+import {
+  businesses,
+  operationalData,
+  START_DATE,
+  type Business,
+  type BusinessId,
+  type OptionId,
+  type Payable,
+} from "./data/mockData";
 import { PrefluxHome, type Horizon } from "./components/PrefluxHome";
 import { OptionDetail } from "./components/OptionDetail";
+import {
+  CashScreen,
+  DashboardScreen,
+  SalesScreen,
+  type EntryPreset,
+} from "./components/AppScreens";
+import { BusinessListContext } from "./components/BusinessSelect";
+import { buildCustomBusiness, type CustomProfile } from "./lib/customBusiness";
+import {
+  applyLedger,
+  entryArrivals,
+  type LedgerDraft,
+  type LedgerEntry,
+  type PaidRecord,
+} from "./lib/ledger";
+import { summarize } from "./lib/forecast";
+import { formatBRL, formatShortDate } from "./lib/format";
+import { Onboarding } from "./components/Onboarding";
+import { ProfileScreen } from "./components/ProfileScreen";
+import { PrefluxBrand, PrefluxIcon } from "./components/PrefluxBrand";
 
 type Tab = "inicio" | "vendas" | "caixa" | "preflux";
-
-function Logo({ className = "" }: { className?: string }) {
-  return (
-    <span className={`font-bold tracking-tight text-primary ${className}`}>
-      preflux<span className="text-accent">.</span>
-    </span>
-  );
-}
+type DemoScreen = "onboarding" | Tab;
 
 export default function App() {
   const [businessId, setBusinessId] = useState<BusinessId>("bar");
   const [horizon, setHorizon] = useState<Horizon>(60);
-  const [tab, setTab] = useState<Tab>("preflux");
+  const [tab, setTab] = useState<Tab>("inicio");
   const [detail, setDetail] = useState<OptionId | null>(null);
+  const [profileOpen, setProfileOpen] = useState(false);
+  const [onboarding, setOnboarding] = useState(
+    () => typeof window !== "undefined" && localStorage.getItem("preflux-onboarding") !== "done",
+  );
+  const [onboardingKey, setOnboardingKey] = useState(0);
+  const [customProfile, setCustomProfile] = useState<CustomProfile | null>(null);
+  const [entries, setEntries] = useState<LedgerEntry[]>([]);
+  const [paid, setPaid] = useState<PaidRecord[]>([]);
+  const [cashOpenRequest, setCashOpenRequest] = useState(0);
+  const [cashPreset, setCashPreset] = useState<EntryPreset>("entry");
+  const [toast, setToast] = useState<{ title: string; detail: string } | null>(null);
+  const toastTimer = useRef<number | undefined>(undefined);
   const [notifOpen, setNotifOpen] = useState(false);
   const [unread, setUnread] = useState(true);
   const [pendingScroll, setPendingScroll] = useState<string | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const homeScroll = useRef(0);
 
-  const business = businesses.find((b) => b.id === businessId)!;
-  const viewKey = tab !== "preflux" ? tab : detail ? `detail-${detail}` : "home";
+  const custom = useMemo(
+    () => (customProfile ? buildCustomBusiness(customProfile) : null),
+    [customProfile],
+  );
+  const allBusinesses = useMemo<Business[]>(
+    () => (custom ? [...businesses, custom.business] : businesses),
+    [custom],
+  );
+  const base = useMemo(() => {
+    if (businessId === "custom" && custom) return custom;
+    const id = businessId === "custom" ? "bar" : businessId;
+    return { business: businesses.find((b) => b.id === id)!, data: operationalData[id] };
+  }, [businessId, custom]);
+  // Estado derivado único: Início, Caixa diário e Previsão leem os mesmos números.
+  const effective = useMemo(
+    () => applyLedger(base.business, base.data, entries, paid),
+    [base, entries, paid],
+  );
+  const business = effective.business;
+  const data = effective.data;
+  const viewKey = profileOpen
+    ? "profile"
+    : tab !== "preflux"
+      ? tab
+      : detail
+        ? `detail-${detail}`
+        : "home";
 
   // Ao trocar de tela: detalhe começa no topo; voltar para a tela principal restaura a rolagem.
   useLayoutEffect(() => {
@@ -69,118 +128,327 @@ export default function App() {
     setUnread(false);
   };
 
+  const showImpact = (
+    title: string,
+    nextEntries: LedgerEntry[],
+    nextPaid: PaidRecord[],
+    extra = "",
+  ) => {
+    const before = summarize(business.forecast).min.central;
+    const next = applyLedger(base.business, base.data, nextEntries, nextPaid);
+    const after = summarize(next.business.forecast).min.central;
+    const detail =
+      Math.round(before) === Math.round(after)
+        ? `Saldo hoje: ${formatBRL(data.currentBalance)} → ${formatBRL(next.data.currentBalance)}`
+        : `Menor saldo previsto: ${formatBRL(before)} → ${formatBRL(after)}`;
+    setToast({ title, detail: extra ? `${extra} · ${detail}` : detail });
+    window.clearTimeout(toastTimer.current);
+    toastTimer.current = window.setTimeout(() => setToast(null), 7000);
+  };
+
+  const saveEntry = (draft: LedgerDraft) => {
+    const entry: LedgerEntry = { ...draft, id: `${businessId}-manual-${Date.now()}`, businessId };
+    const nextEntries = [entry, ...entries];
+    const arrivals = entryArrivals(draft);
+    const later = arrivals.find((a) => a.date > START_DATE);
+    const extra = draft.future
+      ? `Vence em ${formatShortDate(draft.dueDate!)}`
+      : draft.kind === "in" && later
+        ? `Entra no caixa a partir de ${formatShortDate(later.date)}`
+        : "";
+    setEntries(nextEntries);
+    showImpact("Lançamento salvo · Previsão atualizada", nextEntries, paid, extra);
+  };
+
+  const markPaid = (payable: Payable) => {
+    const nextPaid = [...paid, { payableId: payable.id, businessId, paidDate: START_DATE }];
+    setPaid(nextPaid);
+    showImpact(`${payable.description} paga · Previsão atualizada`, entries, nextPaid);
+  };
+
+  const viewImpact = () => {
+    setToast(null);
+    setProfileOpen(false);
+    setDetail(null);
+    homeScroll.current = 0;
+    setTab("preflux");
+    setPendingScroll("previsao");
+  };
+
+  const openCashEntry = (preset: EntryPreset) => {
+    setCashPreset(preset);
+    setCashOpenRequest((request) => request + 1);
+    setTab("caixa");
+  };
+
+  const finishOnboarding = (nextTab: Tab) => {
+    localStorage.setItem("preflux-onboarding", "done");
+    setOnboarding(false);
+    setProfileOpen(false);
+    setDetail(null);
+    setTab(nextTab);
+  };
+
+  const openDemoScreen = (screen: DemoScreen) => {
+    setNotifOpen(false);
+    setProfileOpen(false);
+    setDetail(null);
+    if (screen === "onboarding") {
+      setOnboardingKey((key) => key + 1);
+      setOnboarding(true);
+      return;
+    }
+    setOnboarding(false);
+    setTab(screen);
+  };
+
+  const tightDate = formatShortDate(summarize(business.forecast).min.date);
+  const notificationMessage =
+    business.status.level === "positive"
+      ? "Seu caixa segue saudável nos próximos 60 dias. Veja sugestões para o negócio."
+      : `Seu caixa pode ficar apertado perto de ${tightDate}. Veja o que fazer.`;
+
   return (
-    <div className="min-h-[100dvh] bg-canvas sm:px-6 sm:py-10">
-      <div className="mx-auto flex max-w-6xl items-center justify-center gap-16 xl:gap-24">
-        <BrandPanel />
+    <BusinessListContext.Provider value={allBusinesses}>
+      <div className="min-h-[100dvh] bg-canvas sm:px-6 sm:py-6 lg:py-8">
+        <div className="mx-auto flex max-w-6xl items-center justify-center gap-16 xl:gap-24">
+          <BrandPanel
+            activeScreen={onboarding ? "onboarding" : tab}
+            businessId={businessId}
+            businessOptions={allBusinesses}
+            onScreenChange={openDemoScreen}
+            onBusinessChange={setBusinessId}
+          />
 
-        <div className="flex w-full flex-col items-center sm:w-auto">
-          {/* Moldura do celular */}
-          <div className="w-full sm:w-auto sm:rounded-[58px] sm:bg-[#0E1C26] sm:p-[12px] sm:shadow-[0_40px_80px_-30px_rgba(14,28,38,0.55),inset_0_0_0_2px_#2A3A46]">
-            <div className="relative flex h-[100dvh] w-full flex-col overflow-hidden bg-surface sm:h-[844px] sm:w-[390px] sm:rounded-[46px]">
-              <StatusBar />
+          <div className="flex w-full flex-col items-center sm:w-auto">
+            {/* Moldura do celular */}
+            <div className="w-full sm:w-auto sm:rounded-[58px] sm:bg-[#0E1C26] sm:p-[12px] sm:shadow-[0_40px_80px_-30px_rgba(14,28,38,0.55),inset_0_0_0_2px_#2A3A46]">
+              <div className="relative flex h-[100dvh] w-full flex-col overflow-hidden bg-surface sm:h-[clamp(560px,calc(100dvh-150px),780px)] sm:w-[390px] sm:rounded-[46px]">
+                <StatusBar />
 
-              {/* Cabeçalho do app */}
-              <div className="relative z-20 flex h-14 shrink-0 items-center justify-between border-b border-line bg-white/90 px-4 backdrop-blur">
-                <div className="flex items-center gap-2">
-                  <span className="text-[17px] font-bold tracking-tight text-ink">
-                    Preflux<span className="text-accent">.</span>
-                  </span>
-                  <span className="rounded-full border border-line-strong px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-muted">
-                    protótipo
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  onClick={toggleNotification}
-                  aria-expanded={notifOpen}
-                  aria-controls="aviso-simulado"
-                  aria-label={unread ? "Notificações, 1 aviso novo" : "Notificações"}
-                  className="relative grid size-11 place-items-center rounded-full text-ink transition hover:bg-surface-2"
-                >
-                  <Bell aria-hidden className="size-[22px]" />
-                  {unread && (
-                    <span
-                      aria-hidden
-                      className="absolute right-2.5 top-2.5 size-2.5 rounded-full bg-accent ring-2 ring-white"
+                {onboarding ? (
+                  <Onboarding
+                    key={onboardingKey}
+                    initialProfile={customProfile}
+                    onComplete={(profile) => {
+                      setCustomProfile(profile);
+                      setPaid((records) => records.filter((r) => r.businessId !== "custom"));
+                      setBusinessId("custom");
+                      finishOnboarding("preflux");
+                    }}
+                    onSkip={() => finishOnboarding("inicio")}
+                  />
+                ) : (
+                  <>
+                    {/* Cabeçalho do app */}
+                    <div className="relative z-20 flex h-14 shrink-0 items-center justify-between border-b border-line bg-white/90 px-4 backdrop-blur">
+                      <div className="flex items-center gap-2">
+                        <PrefluxBrand iconClassName="size-8" textClassName="text-[18px]" />
+                        <span className="rounded-full border border-line-strong px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-muted">
+                          protótipo
+                        </span>
+                      </div>
+                      <div className="flex items-center">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setProfileOpen(true);
+                            setNotifOpen(false);
+                          }}
+                          aria-label={`Abrir perfil de ${business.name}`}
+                          className="grid size-11 place-items-center rounded-full text-ink transition hover:bg-surface-2"
+                        >
+                          <span className="grid size-8 place-items-center rounded-full bg-primary text-[11px] font-bold text-white">
+                            {business.name
+                              .split(" ")
+                              .filter(
+                                (word) => !["do", "da", "de", "&"].includes(word.toLowerCase()),
+                              )
+                              .slice(0, 2)
+                              .map((word) => word[0])
+                              .join("")}
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={toggleNotification}
+                          aria-expanded={notifOpen}
+                          aria-controls="aviso-simulado"
+                          aria-label={unread ? "Notificações, 1 aviso novo" : "Notificações"}
+                          className="relative grid size-11 place-items-center rounded-full text-ink transition hover:bg-surface-2"
+                        >
+                          <Bell aria-hidden className="size-[22px]" />
+                          {unread && (
+                            <span
+                              aria-hidden
+                              className="absolute right-2.5 top-2.5 size-2.5 rounded-full bg-accent ring-2 ring-white"
+                            />
+                          )}
+                        </button>
+                      </div>
+                    </div>
+
+                    <NotificationBanner
+                      message={notificationMessage}
+                      open={notifOpen}
+                      onClose={() => setNotifOpen(false)}
+                      onGo={() => {
+                        setNotifOpen(false);
+                        scrollTo("sugestao");
+                      }}
                     />
-                  )}
-                </button>
+
+                    {/* Conteúdo rolável */}
+                    <main
+                      ref={scrollRef}
+                      className="no-scrollbar relative flex-1 overflow-y-auto overscroll-contain"
+                    >
+                      <div key={viewKey} className="view-in">
+                        {profileOpen ? (
+                          <ProfileScreen business={business} onBack={() => setProfileOpen(false)} />
+                        ) : tab === "inicio" ? (
+                          <DashboardScreen
+                            business={business}
+                            data={data}
+                            onBusinessChange={setBusinessId}
+                            onForecast={() => setTab("preflux")}
+                            onRegister={openCashEntry}
+                          />
+                        ) : tab === "vendas" ? (
+                          <SalesScreen
+                            business={business}
+                            data={data}
+                            onBusinessChange={setBusinessId}
+                            onRegister={() => openCashEntry("sale")}
+                          />
+                        ) : tab === "caixa" ? (
+                          <CashScreen
+                            business={business}
+                            data={data}
+                            onBusinessChange={setBusinessId}
+                            onSave={saveEntry}
+                            onMarkPaid={markPaid}
+                            openRequest={cashOpenRequest}
+                            preset={cashPreset}
+                          />
+                        ) : detail ? (
+                          <OptionDetail
+                            business={business}
+                            optionId={detail}
+                            onBack={() => setDetail(null)}
+                            onTestOther={() => scrollTo("teste-pix")}
+                          />
+                        ) : (
+                          <PrefluxHome
+                            business={business}
+                            onBusinessChange={setBusinessId}
+                            horizon={horizon}
+                            onHorizonChange={setHorizon}
+                            onOpenOption={openOption}
+                            scrollTo={scrollTo}
+                            userChanges={effective.changes}
+                          />
+                        )}
+                      </div>
+                    </main>
+
+                    {!profileOpen && (
+                      <TabBar
+                        tab={tab}
+                        onChange={(t) => {
+                          if (t === "preflux" && tab === "preflux" && detail) setDetail(null);
+                          if (tab === "preflux" && !detail && t !== "preflux")
+                            homeScroll.current = scrollRef.current?.scrollTop ?? 0;
+                          setTab(t);
+                        }}
+                      />
+                    )}
+                    {toast && (
+                      <div
+                        role="status"
+                        className="view-in absolute bottom-[92px] left-3 right-3 z-50 rounded-2xl bg-ink p-3 pl-4 text-white shadow-xl"
+                      >
+                        <div className="flex items-start gap-2">
+                          <div className="min-w-0 flex-1">
+                            <p className="text-sm font-semibold leading-snug">{toast.title}</p>
+                            <p className="mt-0.5 text-xs leading-snug text-white/80">
+                              {toast.detail}
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setToast(null)}
+                            aria-label="Fechar aviso"
+                            className="-mr-1 -mt-1 grid size-11 shrink-0 place-items-center rounded-full text-white/80 hover:bg-white/10"
+                          >
+                            <X aria-hidden className="size-4" />
+                          </button>
+                        </div>
+                        {(tab !== "preflux" || detail || profileOpen) && (
+                          <button
+                            type="button"
+                            onClick={viewImpact}
+                            className="mt-1 inline-flex min-h-11 items-center gap-1 rounded-full bg-white px-4 text-xs font-semibold text-primary"
+                          >
+                            Ver impacto na previsão <ChevronRight aria-hidden className="size-4" />
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </>
+                )}
               </div>
-
-              <NotificationBanner
-                open={notifOpen}
-                onClose={() => setNotifOpen(false)}
-                onGo={() => {
-                  setNotifOpen(false);
-                  scrollTo("sugestao");
-                }}
-              />
-
-              {/* Conteúdo rolável */}
-              <main
-                ref={scrollRef}
-                className="no-scrollbar relative flex-1 overflow-y-auto overscroll-contain"
-              >
-                <div key={viewKey} className="view-in">
-                  {tab !== "preflux" ? (
-                    <Placeholder tab={tab} onOpen={() => setTab("preflux")} />
-                  ) : detail ? (
-                    <OptionDetail
-                      business={business}
-                      optionId={detail}
-                      onBack={() => setDetail(null)}
-                      onTestOther={() => scrollTo("teste-pix")}
-                    />
-                  ) : (
-                    <PrefluxHome
-                      business={business}
-                      onBusinessChange={setBusinessId}
-                      horizon={horizon}
-                      onHorizonChange={setHorizon}
-                      onOpenOption={openOption}
-                      scrollTo={scrollTo}
-                    />
-                  )}
-                </div>
-              </main>
-
-              <TabBar
-                tab={tab}
-                onChange={(t) => {
-                  if (t === "preflux" && tab === "preflux" && detail) setDetail(null);
-                  if (tab === "preflux" && !detail && t !== "preflux")
-                    homeScroll.current = scrollRef.current?.scrollTop ?? 0;
-                  setTab(t);
-                }}
-              />
             </div>
-          </div>
 
-          <p className="mt-6 max-w-[390px] px-6 pb-8 text-center text-xs leading-relaxed text-muted sm:pb-0">
-            Startup independente · Empreendedorismo — Rhédy Marques · Otávio Martinez · Matheus
-            Oliveira
-          </p>
+            <p className="mt-4 px-6 pb-8 text-center text-[11px] leading-5 text-muted sm:whitespace-nowrap sm:px-0 sm:pb-4">
+              Startup independente · UFSCar Labs — Rhédy Marques · Christian Hugo Cavalcante dos
+              Santos
+            </p>
+          </div>
         </div>
       </div>
-    </div>
+    </BusinessListContext.Provider>
   );
 }
 
-function BrandPanel() {
+function BrandPanel({
+  activeScreen,
+  businessId,
+  businessOptions,
+  onScreenChange,
+  onBusinessChange,
+}: {
+  activeScreen: DemoScreen;
+  businessId: BusinessId;
+  businessOptions: Business[];
+  onScreenChange: (screen: DemoScreen) => void;
+  onBusinessChange: (id: BusinessId) => void;
+}) {
+  const screens: { id: DemoScreen; label: string }[] = [
+    { id: "onboarding", label: "Onboarding" },
+    { id: "inicio", label: "Início" },
+    { id: "vendas", label: "Vendas" },
+    { id: "caixa", label: "Caixa" },
+    { id: "preflux", label: "Previsão" },
+  ];
+
   return (
     <aside className="hidden max-w-sm lg:block">
-      <Logo className="text-[64px] leading-none" />
-      <p className="mt-6 text-[28px] font-semibold leading-tight tracking-tight text-ink">
+      <PrefluxBrand
+        className="gap-4"
+        iconClassName="size-16"
+        textClassName="text-[56px] leading-none"
+      />
+      <p className="mt-5 text-[26px] font-semibold leading-tight tracking-tight text-ink">
         Antecipe cenários.
         <br />
         Decida com clareza.
       </p>
-      <p className="mt-4 text-[15px] leading-relaxed text-muted">
+      <p className="mt-3 text-[15px] leading-relaxed text-muted">
         Previsão de caixa para pequenos negócios: veja como o saldo pode ficar nos próximos 30 ou 60
         dias, entenda o motivo e compare medidas antes de agir.
       </p>
-      <ul className="mt-8 space-y-3 text-sm text-ink">
+      <ul className="mt-5 space-y-2.5 text-sm text-ink">
         {[
           ["30 ou 60 dias", "cenário central e variação possível"],
           ["Linguagem simples", "motivos que o dono do negócio reconhece"],
@@ -195,10 +463,66 @@ function BrandPanel() {
           </li>
         ))}
       </ul>
-      <p className="mt-8 inline-flex items-center gap-2 rounded-full border border-line-strong bg-white px-3.5 py-1.5 text-xs font-medium text-muted">
+      <p className="mt-5 inline-flex items-center gap-2 rounded-full border border-line-strong bg-white px-3.5 py-1.5 text-xs font-medium text-muted">
         <span aria-hidden className="size-1.5 rounded-full bg-primary" />
         Protótipo acadêmico · dados sintéticos
       </p>
+
+      <section
+        aria-labelledby="demo-shortcuts-title"
+        className="mt-4 rounded-[20px] border border-line bg-white p-3.5 shadow-card"
+      >
+        <h2
+          id="demo-shortcuts-title"
+          className="text-[11px] font-semibold uppercase tracking-[0.12em] text-primary"
+        >
+          Atalhos da demonstração
+        </h2>
+        <div className="mt-3 grid grid-cols-5 gap-1 rounded-2xl bg-surface-2 p-1">
+          {screens.map((screen) => {
+            const active = activeScreen === screen.id;
+            return (
+              <button
+                key={screen.id}
+                type="button"
+                aria-pressed={active}
+                onClick={() => onScreenChange(screen.id)}
+                className={`min-h-11 rounded-xl px-1 text-[10px] font-semibold transition ${
+                  active ? "bg-white text-primary shadow-sm" : "text-muted hover:text-ink"
+                }`}
+              >
+                {screen.label}
+              </button>
+            );
+          })}
+        </div>
+        <div className="mt-3 grid grid-cols-2 gap-1.5" role="radiogroup" aria-label="Negócio">
+          {businessOptions.map((item) => {
+            const active = item.id === businessId;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                role="radio"
+                aria-checked={active}
+                onClick={() => onBusinessChange(item.id)}
+                className={`min-h-11 rounded-xl border px-2.5 text-left text-xs font-semibold transition ${
+                  active
+                    ? "border-primary bg-surface-2 text-primary"
+                    : "border-line text-ink hover:border-line-strong"
+                }`}
+              >
+                {item.name}
+                {item.custom && (
+                  <span className="block text-[10px] font-medium text-muted">
+                    Meu negócio (criado agora)
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+      </section>
     </aside>
   );
 }
@@ -221,15 +545,16 @@ function StatusBar() {
 }
 
 function NotificationBanner({
+  message,
   open,
   onClose,
   onGo,
 }: {
+  message: string;
   open: boolean;
   onClose: () => void;
   onGo: () => void;
 }) {
-  const message = "Seu caixa pode ficar apertado perto do dia 10. Veja o que fazer.";
   return (
     <>
       <p role="status" className="sr-only">
@@ -244,9 +569,7 @@ function NotificationBanner({
         }`}
       >
         <div className="flex items-center gap-1 rounded-[22px] border border-white/60 bg-white/90 py-2 pl-3 pr-1 shadow-[0_18px_40px_-16px_rgba(14,28,38,0.45)] backdrop-blur-xl">
-          <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-primary text-[15px] font-bold text-white">
-            p<span className="text-accent">.</span>
-          </span>
+          <PrefluxIcon className="size-10" />
           <div className="min-w-0 flex-1 px-2">
             <p className="text-[11px] font-semibold text-muted">Preflux · aviso simulado</p>
             <p className="text-[13px] leading-snug text-ink">{message}</p>
@@ -273,24 +596,11 @@ function NotificationBanner({
   );
 }
 
-function PrefluxMark({ active }: { active: boolean }) {
-  return (
-    <span
-      aria-hidden
-      className={`grid size-6 place-items-center rounded-lg text-[13px] font-bold leading-none ${
-        active ? "bg-primary text-white" : "bg-surface-3 text-primary"
-      }`}
-    >
-      p<span className="text-accent">.</span>
-    </span>
-  );
-}
-
 const tabs: { id: Tab; label: string; Icon?: LucideIcon }[] = [
   { id: "inicio", label: "Início", Icon: House },
   { id: "vendas", label: "Vendas", Icon: ChartColumn },
   { id: "caixa", label: "Caixa diário", Icon: ReceiptText },
-  { id: "preflux", label: "Preflux" },
+  { id: "preflux", label: "Previsão", Icon: TrendingUp },
 ];
 
 function TabBar({ tab, onChange }: { tab: Tab; onChange: (t: Tab) => void }) {
@@ -315,13 +625,11 @@ function TabBar({ tab, onChange }: { tab: Tab; onChange: (t: Tab) => void }) {
                     active ? "bg-surface-2" : ""
                   }`}
                 >
-                  {Icon ? (
+                  {Icon && (
                     <Icon
                       aria-hidden
                       className={`size-[22px] ${active ? "text-primary" : "text-muted"}`}
                     />
-                  ) : (
-                    <PrefluxMark active={active} />
                   )}
                 </span>
                 <span
@@ -338,41 +646,5 @@ function TabBar({ tab, onChange }: { tab: Tab; onChange: (t: Tab) => void }) {
         <span className="h-[5px] w-32 rounded-full bg-ink/85" />
       </div>
     </nav>
-  );
-}
-
-function Placeholder({ tab, onOpen }: { tab: Exclude<Tab, "preflux">; onOpen: () => void }) {
-  const meta: Record<typeof tab, { title: string; Icon: LucideIcon }> = {
-    inicio: { title: "Início", Icon: House },
-    vendas: { title: "Vendas", Icon: ChartColumn },
-    caixa: { title: "Caixa diário", Icon: ReceiptText },
-  };
-  const { title, Icon } = meta[tab];
-  return (
-    <PlaceholderLayout>
-      <span className="grid size-16 place-items-center rounded-3xl bg-surface-3 text-primary">
-        <Icon aria-hidden className="size-8" />
-      </span>
-      <h1 className="mt-5 text-[22px] font-bold tracking-tight text-ink">{title}</h1>
-      <p className="mt-2 max-w-[290px] text-sm leading-relaxed text-muted">
-        Esta área representa a navegação já conhecida do aplicativo. A demonstração desenvolvida
-        pela equipe está na aba Preflux.
-      </p>
-      <button
-        type="button"
-        onClick={onOpen}
-        className="mt-6 inline-flex h-12 items-center gap-2 rounded-full bg-primary px-6 text-sm font-semibold text-white shadow-[0_10px_24px_-12px_rgba(8,119,183,0.8)] transition hover:bg-primary-strong"
-      >
-        Abrir Preflux <ChevronRight aria-hidden className="size-4" />
-      </button>
-    </PlaceholderLayout>
-  );
-}
-
-function PlaceholderLayout({ children }: { children: ReactNode }) {
-  return (
-    <div className="flex min-h-[560px] flex-col items-center justify-center px-8 py-16 text-center">
-      {children}
-    </div>
   );
 }

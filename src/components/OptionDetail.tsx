@@ -64,6 +64,8 @@ export function OptionDetail({ business, optionId, onBack, onTestOther }: Props)
   const minBefore = Math.min(...chart.before);
   const minAfter = Math.min(...chart.after);
   const doneCount = Object.values(checked).filter(Boolean).length;
+  const promoBlocked = optionId === "promocao" && business.promotion.status === "blocked";
+  const why = promoBlocked ? business.promotion.blockedReason : option.why;
 
   return (
     <div className="space-y-4 px-4 pb-8 pt-3">
@@ -72,7 +74,7 @@ export function OptionDetail({ business, optionId, onBack, onTestOther }: Props)
         onClick={onBack}
         className="-ml-2 inline-flex h-11 items-center gap-1.5 rounded-full px-2 text-sm font-semibold text-primary hover:bg-surface-2"
       >
-        <ArrowLeft aria-hidden className="size-4" /> Voltar para Preflux
+        <ArrowLeft aria-hidden className="size-4" /> Voltar para a previsão
       </button>
 
       <header className="flex items-start gap-3">
@@ -115,12 +117,29 @@ export function OptionDetail({ business, optionId, onBack, onTestOther }: Props)
           ) : (
             <TriangleAlert aria-hidden className="size-5" />
           )}
-          {option.recommended ? "Por que esta medida foi escolhida" : "Por que não foi indicada"}
+          {option.recommended
+            ? "Por que esta medida foi escolhida"
+            : promoBlocked
+              ? "Não indicada neste momento"
+              : "Por que não foi indicada"}
         </h2>
-        <p className="mt-1.5 text-[13px] leading-relaxed text-ink/85">{option.why}</p>
+        <p className="mt-1.5 text-[13px] leading-relaxed text-ink/85">{why}</p>
       </section>
 
-      {optionId === "promocao" && (
+      {promoBlocked && (
+        <Card labelledBy="promo-lugar-title">
+          <h2 id="promo-lugar-title" className="text-[15px] font-semibold text-ink">
+            O que fazer no lugar
+          </h2>
+          <p className="mt-1.5 text-[13px] leading-relaxed text-muted">
+            Para o caixa de agora, a medida indicada para {business.name} é{" "}
+            <span className="font-semibold text-ink">{business.suggestion.headline}</span>. A
+            promoção pode voltar a ser avaliada quando o cenário mudar.
+          </p>
+        </Card>
+      )}
+
+      {optionId === "promocao" && !promoBlocked && (
         <Card labelledBy="promo-title" className="border-accent/30">
           <p className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.12em] text-accent-strong">
             <Megaphone aria-hidden className="size-3.5" />
@@ -151,6 +170,13 @@ export function OptionDetail({ business, optionId, onBack, onTestOther }: Props)
             {business.promotion.timing}
           </p>
         </Card>
+      )}
+
+      {optionId === "antecipar" && (
+        <p className="rounded-[20px] border border-primary/20 bg-surface-2 p-4 text-[13px] leading-relaxed text-ink">
+          <span className="font-semibold">Importante:</span> O Preflux não antecipa valores. Esta
+          simulação ajuda você a comparar antes de falar com a sua maquininha ou o seu banco.
+        </p>
       )}
 
       <Block id="como-funciona" title="Como funciona">

@@ -1,6 +1,7 @@
 // Dados sintéticos do protótipo Preflux. Nenhum valor representa um negócio real.
 
-export type BusinessId = "bar" | "loja" | "mercado" | "cafe";
+export type BaseBusinessId = "bar" | "loja" | "mercado" | "cafe";
+export type BusinessId = BaseBusinessId | "custom";
 export type StatusLevel = "risk" | "attention" | "positive";
 export type OptionId =
   | "antecipar"
@@ -42,21 +43,30 @@ export interface Promotion {
   summary: string;
   items: PromoItem[];
   timing: string;
+  /** "blocked" = não indicada neste momento, com explicação em linguagem simples. */
+  status: "possible" | "blocked";
+  blockedReason?: string;
 }
 
 export interface SimulationParams {
   monthlySales: number;
   pixShare: number; // fração das vendas pagas no Pix hoje
   cardFee: number; // taxa média do cartão de crédito
-  pixElasticity: number; // pontos de participação do Pix ganhos por ponto de desconto
+  pixElasticity: number; // pontos de participação do Pix ganhos por ponto de desconto (no início da curva)
+  /** Participação das formas que podem migrar para o Pix (crédito, débito e dinheiro). */
+  migratablePool?: number;
+  /** Fração desse grupo que paga no crédito (só ela traz dinheiro antes ao migrar). */
+  creditPortion?: number;
   installmentShare: number; // fração das vendas feitas parceladas
-  currentMaxInstallments: 1 | 2 | 3 | 4 | 6;
+  currentMaxInstallments: 1 | 2 | 3 | 4 | 5 | 6;
   lossPerInstallmentRemoved: number; // fração das vendas parceladas perdida por parcela retirada
   margin: number;
 }
 
 export interface Business {
   id: BusinessId;
+  templateId: BaseBusinessId;
+  custom?: boolean;
   name: string;
   segment: string;
   lowHistory: boolean;
@@ -78,6 +88,61 @@ export interface Business {
   forecast: ForecastPoint[];
 }
 
+export type PaymentMethod =
+  | "Pix"
+  | "Débito"
+  | "Crédito à vista"
+  | "Crédito parcelado"
+  | "Dinheiro"
+  | "Delivery (app)";
+export type TransactionOrigin = "maquininha" | "planilha" | "manual";
+
+export interface DailySale {
+  date: string;
+  total: number;
+  count: number;
+}
+
+export interface ProductSale {
+  name: string;
+  quantity: number;
+  total: number;
+}
+
+export interface CashTransaction {
+  id: string;
+  date: string;
+  description: string;
+  category: string;
+  payment: string;
+  amount: number;
+  origin: TransactionOrigin;
+  note?: string;
+}
+
+export interface Payable {
+  id: string;
+  description: string;
+  dueDate: string;
+  amount: number;
+  status: "overdue" | "today" | "upcoming" | "paid";
+  paidDate?: string;
+  manual?: boolean;
+}
+
+export interface OperationalData {
+  owner: string;
+  currentBalance: number;
+  balanceChange: number;
+  balanceHistory: number[];
+  dailySales: DailySale[];
+  paymentShares: { method: PaymentMethod; share: number }[];
+  products: ProductSale[];
+  transactions: CashTransaction[];
+  payables: Payable[];
+  receivables: { description: string; date: string; amount: number }[];
+}
+
 // ---------------------------------------------------------------------------
 // Gerador determinístico da série de caixa
 // ---------------------------------------------------------------------------
@@ -85,13 +150,14 @@ export interface Business {
 export const START_DATE = "2026-09-15";
 export const FORECAST_DAYS = 60;
 
-interface Scheduled {
+export interface Scheduled {
+  label: string;
   dayOfMonth: number;
   amount: number;
   month?: number; // 1-12; quando presente, o lançamento é pontual
 }
 
-interface SeriesParams {
+export interface SeriesParams {
   seed: number;
   start: number;
   dailySales: number;
@@ -114,13 +180,16 @@ function mulberry32(seed: number) {
   };
 }
 
-function addDays(iso: string, days: number) {
+export function addDays(iso: string, days: number) {
   const d = new Date(`${iso}T12:00:00Z`);
   d.setUTCDate(d.getUTCDate() + days);
   return d;
 }
 
-function generateSeries(p: SeriesParams): ForecastPoint[] {
+export const isoAddDays = (iso: string, days: number) =>
+  addDays(iso, days).toISOString().slice(0, 10);
+
+export function generateSeries(p: SeriesParams): ForecastPoint[] {
   const rand = mulberry32(p.seed);
   const points: ForecastPoint[] = [];
   let balance = p.start;
@@ -148,6 +217,69 @@ function generateSeries(p: SeriesParams): ForecastPoint[] {
   return points;
 }
 
+export const seriesConfig: Record<BaseBusinessId, SeriesParams> = {
+  bar: {
+    seed: 11,
+    start: 4000,
+    dailySales: 2550,
+    weekday: [1.25, 0.55, 0.7, 0.8, 1.0, 1.4, 1.55],
+    monthStartDip: 0.72,
+    dailyCost: 2000,
+    scheduled: [
+      { label: "Aluguel", dayOfMonth: 5, amount: -4600 },
+      { label: "Folha de pagamento", dayOfMonth: 10, amount: -2000 },
+      { label: "Distribuidora de bebidas", dayOfMonth: 10, amount: -7400, month: 10 },
+      { label: "Energia e gás", dayOfMonth: 20, amount: -1300 },
+    ],
+    sigma: 520,
+    noise: 260,
+  },
+  loja: {
+    seed: 23,
+    start: 17800,
+    dailySales: 2180,
+    weekday: [0.6, 0.75, 0.85, 0.9, 1.0, 1.3, 1.65],
+    monthStartDip: 0.95,
+    dailyCost: 1780,
+    scheduled: [
+      { label: "Aluguel", dayOfMonth: 5, amount: -5200 },
+      { label: "Repasse das vendas parceladas", dayOfMonth: 15, amount: 3600 },
+      { label: "Confecção parceira", dayOfMonth: 25, amount: -3900 },
+    ],
+    sigma: 380,
+    noise: 220,
+  },
+  mercado: {
+    seed: 37,
+    start: 14200,
+    dailySales: 7000,
+    weekday: [1.15, 0.8, 0.85, 0.9, 0.95, 1.15, 1.35],
+    monthStartDip: 0.9,
+    dailyCost: 6300,
+    scheduled: [
+      { label: "Folha de pagamento", dayOfMonth: 5, amount: -9000 },
+      { label: "Atacadista", dayOfMonth: 10, amount: -22700, month: 10 },
+      { label: "Aluguel", dayOfMonth: 25, amount: -4000 },
+    ],
+    sigma: 1250,
+    noise: 700,
+  },
+  cafe: {
+    seed: 53,
+    start: 4800,
+    dailySales: 880,
+    weekday: [0.55, 1.05, 1.0, 1.0, 1.05, 1.15, 0.95],
+    monthStartDip: 0.95,
+    dailyCost: 780,
+    scheduled: [
+      { label: "Aluguel", dayOfMonth: 5, amount: -2600 },
+      { label: "Torrefação", dayOfMonth: 15, amount: -900 },
+    ],
+    sigma: 640,
+    noise: 180,
+  },
+};
+
 // ---------------------------------------------------------------------------
 // Negócios fictícios
 // ---------------------------------------------------------------------------
@@ -158,6 +290,7 @@ const riskSubtitle = (days: number) =>
 export const businesses: Business[] = [
   {
     id: "bar",
+    templateId: "bar",
     name: "Bar do Léo",
     segment: "Bar e restaurante",
     lowHistory: false,
@@ -232,7 +365,7 @@ export const businesses: Business[] = [
     promotion: {
       title: "Combos bebida + petisco nos dias fracos",
       summary:
-        "Segunda a quarta são os dias de menor movimento. Combos com margem boa trazem clientes sem baixar o preço do cardápio.",
+        "Segunda a quarta são os dias de menor movimento. Combos com margem boa trazem clientes sem baixar o preço do cardápio. Prefira vender no Pix ou no salão: no delivery, a taxa do app come parte do desconto.",
       items: [
         {
           name: "Combo Cerveja 600 ml + Isca de frango",
@@ -240,48 +373,35 @@ export const businesses: Business[] = [
           detail: "Petisco com boa margem; a cerveja puxa o giro do estoque.",
         },
         {
-          name: "Combo Caipirinha + Porção de mandioca",
-          offer: "R$ 34,90 (separados: R$ 40,00)",
-          detail: "Insumos baratos e preparo rápido em dias de pouca equipe.",
+          name: "Porção de batata rústica + 2 chopes",
+          offer: "R$ 44,90 (separados: R$ 52,00)",
+          detail: "Batata tem custo baixo e preparo rápido em dias de pouca equipe.",
         },
         {
-          name: "Balde com 5 long necks + Batata frita",
-          offer: "R$ 59,90 (separados: R$ 70,00)",
+          name: "Balde com 5 long necks + Porção de batata rústica",
+          offer: "R$ 64,90 (separados: R$ 76,00)",
           detail: "Pensado para grupos no happy hour de quarta.",
         },
       ],
       timing: "Segunda a quarta, das 17h às 20h, por 3 semanas.",
+      status: "possible",
     },
     supplierLabel: "distribuidora de bebidas",
     simulation: {
       monthlySales: 78000,
-      pixShare: 0.3,
+      pixShare: 0.27,
       cardFee: 0.034,
       pixElasticity: 8,
-      installmentShare: 0.08,
+      installmentShare: 0.14,
       currentMaxInstallments: 3,
       lossPerInstallmentRemoved: 0.06,
       margin: 0.32,
     },
-    forecast: generateSeries({
-      seed: 11,
-      start: 4000,
-      dailySales: 2550,
-      weekday: [1.25, 0.55, 0.7, 0.8, 1.0, 1.4, 1.55],
-      monthStartDip: 0.72,
-      dailyCost: 2000,
-      scheduled: [
-        { dayOfMonth: 5, amount: -4600 },
-        { dayOfMonth: 10, amount: -2000 },
-        { dayOfMonth: 10, amount: -7400, month: 10 },
-        { dayOfMonth: 20, amount: -1300 },
-      ],
-      sigma: 520,
-      noise: 260,
-    }),
+    forecast: generateSeries(seriesConfig.bar),
   },
   {
     id: "loja",
+    templateId: "loja",
     name: "Linha & Cor",
     segment: "Loja de roupas",
     lowHistory: false,
@@ -368,12 +488,13 @@ export const businesses: Business[] = [
           detail: "Boa saída em kits; combina com a vitrine de meia-estação.",
         },
         {
-          name: "Calça Trilha",
-          offer: "25% off · 27 peças",
-          detail: "Grade incompleta: priorize os tamanhos com mais sobras.",
+          name: "Blusa de Linho",
+          offer: "20% off · 24 peças",
+          detail: "Peça de meia-estação: ainda vende bem antes do verão.",
         },
       ],
       timing: "Duas semanas, começando no próximo fim de semana.",
+      status: "possible",
     },
     supplierLabel: "confecção parceira",
     simulation: {
@@ -381,29 +502,16 @@ export const businesses: Business[] = [
       pixShare: 0.22,
       cardFee: 0.039,
       pixElasticity: 7,
-      installmentShare: 0.55,
+      installmentShare: 0.42,
       currentMaxInstallments: 6,
       lossPerInstallmentRemoved: 0.08,
       margin: 0.45,
     },
-    forecast: generateSeries({
-      seed: 23,
-      start: 17800,
-      dailySales: 2180,
-      weekday: [0.6, 0.75, 0.85, 0.9, 1.0, 1.3, 1.65],
-      monthStartDip: 0.95,
-      dailyCost: 1780,
-      scheduled: [
-        { dayOfMonth: 5, amount: -5200 },
-        { dayOfMonth: 15, amount: 3600 },
-        { dayOfMonth: 25, amount: -3900 },
-      ],
-      sigma: 380,
-      noise: 220,
-    }),
+    forecast: generateSeries(seriesConfig.loja),
   },
   {
     id: "mercado",
+    templateId: "mercado",
     name: "Mercado Bom Preço",
     segment: "Mercado de bairro",
     lowHistory: false,
@@ -490,36 +598,26 @@ export const businesses: Business[] = [
         },
       ],
       timing: "Fins de semana de outubro, depois do dia 5.",
+      status: "blocked",
+      blockedReason:
+        "A margem do mercado é curta: de cada R$ 100 vendidos, sobram cerca de R$ 18. Um desconto de 10% levaria mais da metade desse lucro. Agora, a promoção pode tirar mais dinheiro do caixa do que trazer.",
     },
     supplierLabel: "atacadista",
     simulation: {
       monthlySales: 210000,
       pixShare: 0.34,
       cardFee: 0.029,
-      pixElasticity: 6,
-      installmentShare: 0.03,
+      pixElasticity: 2.5,
+      installmentShare: 0.04,
       currentMaxInstallments: 2,
       lossPerInstallmentRemoved: 0.08,
       margin: 0.18,
     },
-    forecast: generateSeries({
-      seed: 37,
-      start: 14200,
-      dailySales: 7000,
-      weekday: [1.15, 0.8, 0.85, 0.9, 0.95, 1.15, 1.35],
-      monthStartDip: 0.9,
-      dailyCost: 6300,
-      scheduled: [
-        { dayOfMonth: 5, amount: -9000 },
-        { dayOfMonth: 10, amount: -22700, month: 10 },
-        { dayOfMonth: 25, amount: -4000 },
-      ],
-      sigma: 1250,
-      noise: 700,
-    }),
+    forecast: generateSeries(seriesConfig.mercado),
   },
   {
     id: "cafe",
+    templateId: "cafe",
     name: "Café Primeiro Passo",
     segment: "Alimentação",
     lowHistory: true,
@@ -601,11 +699,14 @@ export const businesses: Business[] = [
         },
       ],
       timing: "Dias úteis, por 4 semanas, para medir a resposta.",
+      status: "blocked",
+      blockedReason:
+        "O café abriu há 4 meses e ainda tem pouco histórico de vendas. Sem esses dados, não dá para saber se a promoção traria clientes novos ou só reduziria o valor de cada venda. Vale reavaliar quando houver ao menos 6 meses de vendas registradas.",
     },
     supplierLabel: "torrefação",
     simulation: {
       monthlySales: 26000,
-      pixShare: 0.46,
+      pixShare: 0.4,
       cardFee: 0.031,
       pixElasticity: 5,
       installmentShare: 0.02,
@@ -613,22 +714,343 @@ export const businesses: Business[] = [
       lossPerInstallmentRemoved: 0.1,
       margin: 0.38,
     },
-    forecast: generateSeries({
-      seed: 53,
-      start: 4800,
-      dailySales: 880,
-      weekday: [0.55, 1.05, 1.0, 1.0, 1.05, 1.15, 0.95],
-      monthStartDip: 0.95,
-      dailyCost: 780,
-      scheduled: [
-        { dayOfMonth: 5, amount: -2600 },
-        { dayOfMonth: 15, amount: -900 },
-      ],
-      sigma: 640,
-      noise: 180,
-    }),
+    forecast: generateSeries(seriesConfig.cafe),
   },
 ];
+
+// Dados operacionais sintéticos usados em Início, Vendas e Caixa diário.
+// A agenda de contas é a mesma usada na série de previsão, para que compromissos e curva conversem.
+export const productNames: Record<BaseBusinessId, string[]> = {
+  bar: ["Cerveja 600 ml", "Isca de frango", "Caipirinha", "Porção de mandioca"],
+  loja: ["Jaqueta Serra", "Blusa de Linho", "Camisa Horizonte", "Calça Trilha"],
+  mercado: ["Cesta básica", "Leite integral", "Kit churrasco", "Hortifrúti"],
+  cafe: ["Café coado", "Pão de queijo", "Cappuccino", "Bolo do dia"],
+};
+
+const owners: Record<BaseBusinessId, string> = {
+  bar: "Léo",
+  loja: "Marina",
+  mercado: "Carlos",
+  cafe: "Ana",
+};
+
+const balanceChanges: Record<BaseBusinessId, number> = {
+  bar: 420,
+  loja: 1180,
+  mercado: -760,
+  cafe: 230,
+};
+
+// Participação de cada forma de pagamento nas vendas. Delivery só existe nos negócios de alimentação.
+export const paymentProfiles: Record<BaseBusinessId, Partial<Record<PaymentMethod, number>>> = {
+  bar: {
+    Pix: 0.27,
+    Débito: 0.16,
+    "Crédito à vista": 0.24,
+    "Crédito parcelado": 0.14,
+    Dinheiro: 0.07,
+    "Delivery (app)": 0.12,
+  },
+  loja: {
+    Pix: 0.22,
+    Débito: 0.12,
+    "Crédito à vista": 0.19,
+    "Crédito parcelado": 0.42,
+    Dinheiro: 0.05,
+  },
+  mercado: {
+    Pix: 0.34,
+    Débito: 0.29,
+    "Crédito à vista": 0.18,
+    "Crédito parcelado": 0.04,
+    Dinheiro: 0.15,
+  },
+  cafe: {
+    Pix: 0.4,
+    Débito: 0.28,
+    "Crédito à vista": 0.11,
+    "Crédito parcelado": 0.02,
+    Dinheiro: 0.07,
+    "Delivery (app)": 0.12,
+  },
+};
+
+// Completa os parâmetros do simulador de Pix a partir do mesmo perfil de pagamentos da aba Vendas.
+businesses.forEach((b) => {
+  const p = paymentProfiles[b.templateId];
+  const credit = (p["Crédito à vista"] ?? 0) + (p["Crédito parcelado"] ?? 0);
+  const pool = credit + (p.Débito ?? 0) + (p.Dinheiro ?? 0);
+  b.simulation.migratablePool = pool;
+  b.simulation.creditPortion = pool > 0 ? credit / pool : 0;
+});
+
+/** Plano de repasse do app de delivery: semanal (D+7) ou mensal (D+30), com taxa descontada. */
+export const deliveryPlans: Partial<Record<BaseBusinessId, { lagDays: 7 | 30; fee: number }>> = {
+  bar: { lagDays: 30, fee: 0.23 },
+  cafe: { lagDays: 7, fee: 0.18 },
+};
+
+export interface PendingBill {
+  label: string;
+  dueDate: string;
+  amount: number;
+}
+
+// Contas atrasadas ou que vencem hoje. A previsão considera que elas saem do caixa hoje.
+const pendingBills: Record<BaseBusinessId, PendingBill[]> = {
+  bar: [
+    { label: "Manutenção da chopeira", dueDate: "2026-09-12", amount: 380 },
+    { label: "Gás de cozinha", dueDate: START_DATE, amount: 240 },
+  ],
+  loja: [
+    { label: "Etiquetas e embalagens", dueDate: "2026-09-11", amount: 210 },
+    { label: "Limpeza da loja", dueDate: START_DATE, amount: 180 },
+  ],
+  mercado: [
+    { label: "Manutenção da câmara fria", dueDate: "2026-09-12", amount: 640 },
+    { label: "Sacolas e embalagens", dueDate: START_DATE, amount: 420 },
+  ],
+  cafe: [{ label: "Conserto do moedor", dueDate: "2026-09-13", amount: 150 }],
+};
+
+export const PAYMENT_METHODS: PaymentMethod[] = [
+  "Pix",
+  "Débito",
+  "Crédito à vista",
+  "Crédito parcelado",
+  "Dinheiro",
+  "Delivery (app)",
+];
+
+const seeds: Record<BaseBusinessId, number> = { bar: 101, loja: 202, mercado: 303, cafe: 404 };
+
+function makeDailySales(templateId: BaseBusinessId, monthly: number, seed: number): DailySale[] {
+  const rand = mulberry32(seed);
+  const base = monthly / 30;
+  const ticket = templateId === "loja" ? 186 : templateId === "mercado" ? 48 : 42;
+  return Array.from({ length: 30 }, (_, i) => {
+    const date = addDays(START_DATE, i - 29);
+    const weekend = [0, 6].includes(date.getUTCDay())
+      ? templateId === "loja"
+        ? 1.32
+        : 1.18
+      : 0.94;
+    const total = Math.round(base * weekend * (0.78 + rand() * 0.42));
+    return {
+      date: date.toISOString().slice(0, 10),
+      total,
+      count: Math.max(3, Math.round(total / ticket)),
+    };
+  });
+}
+
+/** Ocorrências da agenda de contas entre duas datas (inclusive). */
+export function scheduledOccurrences(scheduled: Scheduled[], from: string, to: string) {
+  const out: { label: string; date: string; amount: number }[] = [];
+  for (let i = 0; ; i++) {
+    const d = addDays(from, i);
+    const iso = d.toISOString().slice(0, 10);
+    if (iso > to) break;
+    scheduled.forEach((s) => {
+      if (
+        s.dayOfMonth === d.getUTCDate() &&
+        (s.month === undefined || s.month === d.getUTCMonth() + 1)
+      )
+        out.push({ label: s.label, date: iso, amount: s.amount });
+    });
+  }
+  return out;
+}
+
+const slug = (text: string) =>
+  text
+    .normalize("NFD")
+    .replace(/[^a-zA-Z0-9]+/g, "-")
+    .toLowerCase();
+
+export function makeOperationalData(input: {
+  id: BusinessId;
+  templateId: BaseBusinessId;
+  monthlySales: number;
+  params: SeriesParams;
+  forecast: ForecastPoint[];
+  owner: string;
+  pending: PendingBill[];
+  balanceChange: number;
+  seed: number;
+}): OperationalData {
+  const { id, templateId, params, forecast } = input;
+  const today = START_DATE;
+  const historyStart = isoAddDays(today, -14);
+  const end = isoAddDays(today, FORECAST_DAYS - 1);
+  const occurrences = scheduledOccurrences(params.scheduled, historyStart, end);
+  const dailySales = makeDailySales(templateId, input.monthlySales, input.seed);
+  const todaySales = dailySales.at(-1)?.total ?? 0;
+  const profile = paymentProfiles[templateId];
+  const share = (m: PaymentMethod) => profile[m] ?? 0;
+
+  const payables: Payable[] = [
+    ...input.pending.map((p, i): Payable => ({
+      id: `${id}-pendente-${i}`,
+      description: p.label,
+      dueDate: p.dueDate,
+      amount: p.amount,
+      status: p.dueDate < today ? "overdue" : "today",
+    })),
+    ...occurrences
+      .filter((o) => o.amount < 0)
+      .map((o): Payable => ({
+        id: `${id}-${slug(o.label)}-${o.date}`,
+        description: o.label,
+        dueDate: o.date,
+        amount: -o.amount,
+        status: o.date < today ? "paid" : o.date === today ? "today" : "upcoming",
+        paidDate: o.date < today ? o.date : undefined,
+      })),
+    {
+      id: `${id}-internet`,
+      description: "Internet e sistema",
+      dueDate: isoAddDays(today, -3),
+      amount: 289,
+      status: "paid" as const,
+      paidDate: isoAddDays(today, -3),
+    },
+  ].sort((a, b) => a.dueDate.localeCompare(b.dueDate));
+
+  // A previsão de hoje já desconta as contas pendentes; o saldo atual ainda não.
+  const pendingTotal = payables
+    .filter((p) => p.status === "overdue" || p.status === "today")
+    .reduce((sum, p) => sum + p.amount, 0);
+  const currentBalance = forecast[0].central + pendingTotal;
+
+  const transactions: CashTransaction[] = [];
+  for (let k = -13; k <= 0; k++) {
+    const date = isoAddDays(today, k);
+    const sales = dailySales.find((d) => d.date === date)?.total ?? 0;
+    transactions.push(
+      {
+        id: `${id}-${date}-pix`,
+        date,
+        description: "Vendas no Pix",
+        category: "Vendas",
+        payment: "Pix",
+        amount: Math.round(sales * share("Pix")),
+        origin: "maquininha",
+      },
+      {
+        id: `${id}-${date}-cartao`,
+        date,
+        description: "Vendas no cartão",
+        category: "Vendas",
+        payment: "Cartão",
+        amount: Math.round(
+          sales * (share("Débito") + share("Crédito à vista") + share("Crédito parcelado")),
+        ),
+        origin: "maquininha",
+      },
+      {
+        id: `${id}-${date}-dinheiro`,
+        date,
+        description: "Vendas em dinheiro",
+        category: "Vendas",
+        payment: "Dinheiro",
+        amount: Math.round(sales * share("Dinheiro")),
+        origin: "manual",
+      },
+    );
+    const plan = deliveryPlans[templateId];
+    if (plan && share("Delivery (app)") > 0)
+      transactions.push({
+        id: `${id}-${date}-delivery`,
+        date,
+        description: "Vendas no delivery",
+        category: "Vendas",
+        payment: "Delivery (app)",
+        amount: Math.round(sales * share("Delivery (app)")),
+        origin: "maquininha",
+        note: `repasse em D+${plan.lagDays}, com taxa de ${Math.round(plan.fee * 100)}% descontada`,
+      });
+    if (k % 2 === 0)
+      transactions.push({
+        id: `${id}-${date}-insumos`,
+        date,
+        description: "Compra de insumos",
+        category: "Estoque",
+        payment: "Pix",
+        amount: -Math.round(sales * 0.26),
+        origin: "planilha",
+      });
+  }
+  payables
+    .filter((p) => p.status === "paid" && p.paidDate && p.paidDate >= isoAddDays(today, -13))
+    .forEach((p) =>
+      transactions.push({
+        id: `${id}-pago-${p.id}`,
+        date: p.paidDate!,
+        description: p.description,
+        category: "Contas fixas",
+        payment: "Boleto",
+        amount: -p.amount,
+        origin: "planilha",
+      }),
+    );
+
+  // Variações dos últimos 7 dias, ancoradas para terminar exatamente no saldo atual.
+  const changes = [-980, -540, 120, -220, 680, -160, input.balanceChange];
+  const cumulative = changes.map((_, i) => changes.slice(0, i + 1).reduce((a, b) => a + b, 0));
+  const balanceHistory = cumulative.map((v) => currentBalance - (cumulative.at(-1) ?? 0) + v);
+
+  return {
+    owner: input.owner,
+    currentBalance,
+    balanceChange: input.balanceChange,
+    balanceHistory,
+    dailySales,
+    paymentShares: PAYMENT_METHODS.filter((m) => share(m) > 0).map((method) => ({
+      method,
+      share: share(method),
+    })),
+    products: productNames[templateId].map((name, i) => ({
+      name,
+      quantity: Math.max(4, Math.round(todaySales / (i + 2) / (templateId === "loja" ? 150 : 22))),
+      total: Math.round(todaySales * [0.31, 0.24, 0.18, 0.12][i]),
+    })),
+    transactions,
+    payables,
+    receivables: [
+      ...occurrences
+        .filter((o) => o.amount > 0 && o.date > today)
+        .map((o) => ({ description: o.label, date: o.date, amount: o.amount })),
+      {
+        description: "Cartão de crédito",
+        date: isoAddDays(today, 3),
+        amount: Math.round(todaySales * 1.8),
+      },
+      {
+        description: "Vendas parceladas",
+        date: isoAddDays(today, 30),
+        amount: Math.round(todaySales * 2.6),
+      },
+    ].sort((a, b) => a.date.localeCompare(b.date)),
+  };
+}
+
+export const operationalData = Object.fromEntries(
+  businesses.map((business) => [
+    business.id,
+    makeOperationalData({
+      id: business.id,
+      templateId: business.templateId,
+      monthlySales: business.simulation.monthlySales,
+      params: seriesConfig[business.templateId],
+      forecast: business.forecast,
+      owner: owners[business.templateId],
+      pending: pendingBills[business.templateId],
+      balanceChange: balanceChanges[business.templateId],
+      seed: seeds[business.templateId],
+    }),
+  ]),
+) as Record<BaseBusinessId, OperationalData>;
 
 // ---------------------------------------------------------------------------
 // Conteúdo das opções (comum a todos os negócios, com ajustes por negócio)
