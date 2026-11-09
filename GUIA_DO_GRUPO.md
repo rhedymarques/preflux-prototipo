@@ -1,0 +1,61 @@
+# Guia do Grupo — Preflux (`preflux-prototipo`)
+
+Repositório do aplicativo interativo da **Preflux** (startup independente de previsão de caixa para PMEs):
+- **Repositório do App (React + TS + Vite)**: [github.com/rhedymarques/preflux-prototipo](https://github.com/rhedymarques/preflux-prototipo)
+- **Repositório Analítico Complementar (Python Random Forest + Monte Carlo)**: [github.com/rhedymarques/antecipa-inovathon](https://github.com/rhedymarques/antecipa-inovathon)
+
+---
+
+## 1. Como Rodar o Protótipo Localmente
+
+Requisitos: **Node.js 20+** e **pnpm** (ou `npm`).
+
+```bash
+git clone https://github.com/rhedymarques/preflux-prototipo.git
+cd preflux-prototipo
+pnpm install
+pnpm dev
+```
+
+Para validar tipagem, motor financeiro e build de produção:
+
+```bash
+pnpm typecheck
+pnpm test
+pnpm build
+```
+
+---
+
+## 2. Roteiro Sugerido de Apresentação (Pitch / Banca)
+
+1. **Onboarding Rápido (`Onboarding` no painel lateral desktop)**:
+   - Mostre que a Preflux é um **aplicativo próprio e independente**.
+   - No Passo 2, clique em um exemplo rápido (*Padaria da Ana* ou *Boteco da Vila*) ou digite o **Saldo hoje (R$)** e **Vendas / mês (R$)**.
+   - No Passo 3, mostre as conexões simuladas (*Maquininha*, *Open Finance*, ou *Planilha CSV* clicando em **"Carregar planilha de exemplo"**) e gere a previsão em 1 clique.
+2. **Aba `Início` (Visão Operacional)**:
+   - Selecione **Bar do Léo** no seletor de negócios.
+   - Destaque o cartão **"Olhar à frente"**, que já exibe o nível de atenção, a sugestão principal e o **Diagnóstico de causa-raiz** (*Descasamento de prazo* vs. *Pressão de margem*).
+3. **Aba `Vendas` (Por que vender hoje não é saldo hoje)**:
+   - Alterne entre `Hoje`, `7 dias` e `30 dias` e passe o mouse/toque nas colunas de **Vendas por dia**.
+   - Mostre a seção **"Como seus clientes pagam"** e **"Venda não é saldo na hora"**, incluindo o prazo de repasse do **Delivery (app)** (`D+7` semanal ou `D+30` mensal) e das parcelas do cartão.
+4. **Aba `Caixa diário` (Reatividade em Tempo Real)**:
+   - Clique no botão `+` para registrar uma venda (ex.: `Delivery (app)` ou `Pix`) ou marque uma conta futura como **Paga**.
+   - Observe o aviso imediato mostrando como o **menor saldo previsto** mudou e que é possível **desfazer** pagamentos ou excluir lançamentos manuais a qualquer momento.
+5. **Aba `Previsão` e Detalhe das Medidas (`30 dias` vs. `60 dias`)**:
+   - Mostre o gráfico com **caminho central**, **variação possível (IC 95%)** e a pílula automática do **Dia mais apertado**.
+   - Abra uma medida em **"Opções para comparar"** (ex.: *Antecipar parte dos recebíveis* ou *Fazer promoção orientada pelo caixa*) e clique em **"Projetar esta medida no gráfico principal"** para ver a linha laranja tracejada sobreposta à faixa de incerteza.
+   - Role até os simuladores de **Desconto no Pix** e **Limite de parcelas** para demonstrar o cálculo de elasticidade e proteção de margem em tempo real.
+6. **Tela de `Perfil e conexões`**:
+   - Clique no avatar no topo direito para mostrar a edição rápida do negócio, adição de fontes simuladas e o botão **"Exportar dados"** (que baixa o `.csv` real de 60 dias).
+
+---
+
+## 3. Limites Éticos e Técnicos a Explicar
+
+- **Dados 100% sintéticos**: todos os negócios, saldos, vendas, boletos, taxas e elasticidades são simulados para fins acadêmicos.
+- **Isenção e apoio à decisão**: a Preflux **não executa transações**, não contrata crédito e não antecipa recebíveis diretamente. Quando sugere antecipação parcial, dimensiona apenas o valor necessário para cobrir o vale do caixa para que o lojista consulte sua maquininha ou banco.
+- **Diagnóstico antes da recomendação**:
+  - Em **descasamento de prazo** (*Bar do Léo*, *Linha & Cor*), medidas de prazo (fornecedor, Pix/parcelas, antecipação parcial) resolvem a janela até o dinheiro entrar.
+  - Em **pressão de margem** (*Mercado Bom Preço*), promoções que queimam margem são bloqueadas com justificativa explícita.
+  - Em **pouco histórico** (*Café Primeiro Passo* ou negócio com menos de 6 meses), a faixa de incerteza é mais larga e acompanhada de alerta de cautela.
