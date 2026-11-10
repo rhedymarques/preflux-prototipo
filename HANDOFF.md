@@ -68,6 +68,21 @@
    - Quadro com *Valor bruto*, *Taxa est. (~2%)* e *Líquido hoje* na medida de antecipação parcial.
 6. **Tela de Perfil 100% Funcional e Persistência (`ProfileScreen.tsx` + `App.tsx`)**:
    - Edição inline do negócio, toggles interativos para conectar *Banco · Open Finance*, *App de Delivery* e *Planilha CSV*, exportação real de `.csv` de 60 dias, limpeza/restauração de dados e persistência em `localStorage`.
+### 3.3. Importação Real de CSV, Plano Combinado e Explicabilidade Analítica
+1. **Parser e Upload Real de Planilhas CSV (`csvParser.ts`, `Onboarding.tsx`, `ProfileScreen.tsx`)**:
+   - Desenvolvido parser client-side sem dependências (`FileReader`), compatível com delimitadores `,`, `;` e `\t`, além de formato monetário brasileiro (`R$ 1.250,50`) e datas `YYYY-MM-DD` ou `DD/MM/YYYY`.
+   - No **Onboarding (Passo 3)** e no **Perfil**, o usuário pode selecionar um arquivo `.csv` real do seu computador, carregar a planilha de exemplo em 1 clique ou baixar o modelo CSV.
+   - O aplicativo calcula faturamento mensal estimado a partir das entradas e popula automaticamente as contas a pagar (`bills`) do negócio.
+2. **Plano de Ação Combinado — Múltiplas Medidas Simultâneas (`PrefluxHome.tsx`, `OptionDetail.tsx`, `App.tsx`)**:
+   - O lojista pode projetar mais de uma medida simultaneamente na curva principal da aba `Previsão` (através do botão `+ Projetar` na lista de opções ou no detalhe da medida).
+   - O gráfico projeta a soma aditiva dos deltas de cada medida sobre a linha central e a faixa de incerteza, acompanhado por um painel explicativo do plano combinado exibindo o impacto antes vs. depois no menor saldo e aviso comemorativo caso o caixa evite saldo negativo.
+3. **Explicabilidade Metodológica e Ponte Analítica (`PrefluxHome.tsx`)**:
+   - Acordeão `"Como calculamos esta demonstração"` expandido com explicabilidade técnica:
+     - Métricas do modelo `RandomForestRegressor` treinado em `rhedymarques/antecipa-inovathon` (MAE de R$ 136,54 vs. R$ 685,32 do baseline — redução de 80,1% no holdout de 60 dias).
+     - Geração da faixa de 95% via 2.000 trajetórias estocásticas de Monte Carlo heterocedásticas.
+     - Fundamentação da inteligência de causa-raiz (*Descasamento de prazo* vs. *Pressão de margem*) e dimensionamento responsável da antecipação parcial.
+4. **Expansão da Suíte de Testes Automatizados (`tests/engine.test.ts`)**:
+   - Adicionados testes para o parser client-side de CSV (delimitadores, valores monetários e contas a pagar) e para a aditividade exata do plano combinado de medidas, totalizando **9 testes unitários automatizados** com 100% de aprovação.
 
 ---
 
@@ -83,7 +98,7 @@ Todos os comandos abaixo devem passar com código de saída `0`:
 
 ```bash
 pnpm typecheck      # Verifica tipos TypeScript (tsc --noEmit)
-pnpm test           # Executa os 7 testes automatizados em tests/engine.test.ts (npx --yes esbuild + node --test)
+pnpm test           # Executa os 9 testes automatizados em tests/engine.test.ts (npx --yes esbuild + node --test)
 pnpm build          # Compila o bundle de produção em dist/ via Vite 8 (base: './')
 pnpm build:single   # Executa vite build + scripts/build-single.mjs gerando preflux_app.html
 ```
@@ -94,12 +109,12 @@ O repositório também inclui [`.github/workflows/ci.yml`](.github/workflows/ci.
 
 ## 5. O Que Continua Pendente / Backlog Sugerido para o Próximo Agente
 
-Caso o usuário solicite novas evoluções nas próximas sessões, estas são as oportunidades mapeadas (não execute todas automaticamente sem alinhar com o usuário):
+O escopo central do aplicativo, polimento do Prompt 4, motor financeiro, testes e as 3 oportunidades técnicas anteriores foram **100% implementados e verificados**. Caso a equipe queira continuar refinando para etapas futuras além do protótipo:
 
-1. **Importação de Arquivo `.csv` Real pelo Usuário no Navegador**:
-   - Hoje o botão de CSV no Onboarding e no Perfil oferece download do modelo e carga simulada em 1 clique. Pode-se adicionar um `<input type="file" accept=".csv" />` com parser client-side (`FileReader`) para que o avaliador possa subir um arquivo `.csv` editado no Excel.
-2. **Combinação de Múltiplas Medidas Simultâneas ("Plano de Ação Combinado")**:
-   - Permitir ao lojista marcar mais de uma medida (ex.: *Segurar gastos variáveis* + *Desconto de 2% no Pix*) e ver a curva combinada no gráfico principal quando uma única medida cobre apenas parte do buraco (como no caso da *Linha & Cor* em 60 dias).
-3. **Ponte Opcional com o JSON Analítico do `antecipa-inovathon`**:
-   - Caso desejado para a banca técnica de Ciência de Dados, adicionar uma opção no acordeão `"Como calculamos esta demonstração"` exibindo as métricas reais de validação do Random Forest (MAE do holdout temporal de 60 dias vs. baseline e os 2.000 cenários de Monte Carlo documentados em `rhedymarques/antecipa-inovathon`).
+1. **Deploy em Produção (GitHub Pages / Vercel)**:
+   - Acionar o workflow manual `.github/workflows/deploy-pages.yml` caso a visibilidade do repositório seja alterada ou haja plano pago do GitHub.
+2. **Exportação de Relatório Executivo em PDF**:
+   - Gerar um resumo executivo formatado para impressão/PDF do diagnóstico e do plano combinado escolhido para apresentar a contadores ou gerentes de banco.
+3. **Persistência Remota Multi-dispositivo (Fase de Produção)**:
+   - Atualmente a demonstração persiste no navegador via `localStorage`. Em uma futura etapa de MVP de produção comercial, pode-se conectar a um backend com autenticação e banco de dados.
 

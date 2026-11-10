@@ -1,4 +1,5 @@
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
+import { parseCustomCSV } from "../lib/csvParser";
 import {
   ArrowLeft,
   CheckCircle2,
@@ -51,6 +52,37 @@ export function ProfileScreen({
     csv: false,
   });
   const [exportedMsg, setExportedMsg] = useState(false);
+  const [csvStatusMsg, setCsvStatusMsg] = useState<string | null>(null);
+  const csvFileRef = useRef<HTMLInputElement>(null);
+
+  const handleCsvUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = (ev) => {
+      const text = ev.target?.result;
+      if (typeof text !== "string") return;
+      const res = parseCustomCSV(text, file.name);
+      if (!res.success) {
+        setCsvStatusMsg(`Erro: ${res.error || "planilha inválida"}`);
+        return;
+      }
+      setExtraSources((s) => ({ ...s, csv: true }));
+      setCsvStatusMsg(`${file.name} importado: ${res.bills.length} contas identificadas.`);
+      const currentBills = customProfile?.bills ?? [];
+      const merged = [...currentBills, ...res.bills].slice(0, 10);
+      onUpdateProfile({
+        name: business.name,
+        segment: initialSeg,
+        tenure: customProfile?.tenure ?? (business.lowHistory ? "Menos de 6 meses" : "De 6 meses a 2 anos"),
+        initialBalance: customProfile?.initialBalance ?? data.currentBalance,
+        monthlySales: res.estimatedMonthlySales > 0 ? res.estimatedMonthlySales : (customProfile?.monthlySales ?? business.simulation.monthlySales),
+        bills: merged,
+      });
+      window.setTimeout(() => setCsvStatusMsg(null), 6000);
+    };
+    reader.readAsText(file, "utf-8");
+  };
 
   // Estado para edição rápida dos dados do negócio
   const [editing, setEditing] = useState(false);
@@ -283,6 +315,12 @@ export function ProfileScreen({
           </div>
         )}
 
+        {csvStatusMsg && (
+          <div className="mt-2 rounded-xl border border-ok/30 bg-ok-soft p-2.5 text-xs font-medium text-ok">
+            ✓ {csvStatusMsg}
+          </div>
+        )}
+
         <button
           type="button"
           onClick={() => setShowAddSource((v) => !v)}
@@ -310,17 +348,26 @@ export function ProfileScreen({
                 </button>
               )}
               {!extraSources.csv && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setExtraSources((s) => ({ ...s, csv: true }));
-                    setShowAddSource(false);
-                  }}
-                  className="flex min-h-11 items-center justify-between rounded-xl border border-line bg-white px-3 py-2 text-left text-xs font-semibold text-ink hover:border-primary"
-                >
-                  <span>Planilha CSV de contas a pagar</span>
-                  <span className="text-primary">Importar</span>
-                </button>
+                <div>
+                  <input
+                    ref={csvFileRef}
+                    type="file"
+                    accept=".csv,text/csv,text/plain"
+                    className="hidden"
+                    onChange={handleCsvUpload}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      csvFileRef.current?.click();
+                      setShowAddSource(false);
+                    }}
+                    className="flex min-h-11 w-full items-center justify-between rounded-xl border border-line bg-white px-3 py-2 text-left text-xs font-semibold text-ink hover:border-primary"
+                  >
+                    <span>Planilha CSV de contas a pagar</span>
+                    <span className="text-primary">Selecionar arquivo</span>
+                  </button>
+                </div>
               )}
               {extraSources.delivery && extraSources.csv && (
                 <p className="text-xs text-muted">

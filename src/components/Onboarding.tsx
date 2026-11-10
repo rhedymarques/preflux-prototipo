@@ -1,4 +1,5 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
+import { parseCustomCSV } from "../lib/csvParser";
 import { PrefluxIcon, PrefluxWordmark } from "./PrefluxBrand";
 import {
   ArrowLeft,
@@ -66,6 +67,33 @@ export function Onboarding({
     initialProfile?.source ?? "connect",
   );
   const [sampleFileLoaded, setSampleFileLoaded] = useState<string | null>(null);
+  const [csvError, setCsvError] = useState<string | null>(null);
+
+  const applyCsvText = (text: string, fileName: string) => {
+    setCsvError(null);
+    const res = parseCustomCSV(text, fileName);
+    if (!res.success) {
+      setCsvError(res.error || "Erro ao processar o arquivo CSV.");
+      return;
+    }
+    setSampleFileLoaded(
+      `${fileName} (${res.validRows} linhas · ${res.bills.length} contas identificadas)`,
+    );
+    if (res.bills.length > 0) {
+      setBills(
+        res.bills.map((b) => ({
+          id: b.id,
+          label: b.label,
+          amount: formatBRL(b.amount).replace("R$ ", ""),
+          day: b.day,
+        })),
+      );
+      setSkipBills(false);
+    }
+    if (res.estimatedMonthlySales > 0) {
+      setMonthlySalesText(formatBRL(res.estimatedMonthlySales).replace("R$ ", ""));
+    }
+  };
   const [name, setName] = useState(initialProfile?.name ?? "");
   const [segment, setSegment] = useState<CustomProfile["segment"]>(initSeg);
   const [tenure, setTenure] = useState<CustomProfile["tenure"]>(
@@ -179,14 +207,8 @@ export function Onboarding({
             source={source}
             onChange={setSource}
             sampleFileLoaded={sampleFileLoaded}
-            onLoadSample={(fileName) => {
-              setSampleFileLoaded(fileName);
-              setBills([
-                { id: "aluguel", label: "Aluguel salão", amount: "3.500,00", day: 5 },
-                { id: "fornecedor", label: "Distribuidora e insumos", amount: "6.200,00", day: 10 },
-                { id: "folha", label: "Folha e encargos", amount: "4.800,00", day: 5 },
-              ]);
-            }}
+            csvError={csvError}
+            onLoadCsvText={applyCsvText}
           />
         )}
         {step === 4 && (
@@ -405,17 +427,44 @@ function downloadCsvTemplate() {
   URL.revokeObjectURL(url);
 }
 
+const CSV_SAMPLE_TEXT = [
+  "data,descricao,tipo,categoria,forma_pagamento,valor_brl",
+  "2026-09-15,Vendas do dia no Pix,entrada,Vendas,Pix,890.00",
+  "2026-09-15,Vendas no cartao de credito,entrada,Vendas,Credito a vista,1240.00",
+  "2026-09-18,Vendas balcao e delivery,entrada,Vendas,Delivery (app),1650.00",
+  "2026-09-20,Fornecedor de insumos,saida,Fornecedor,Boleto,3200.00",
+  "2026-10-05,Aluguel do imovel comercial,saida,Aluguel,Boleto,3500.00",
+  "2026-10-05,Folha de pagamento e encargos,saida,Folha,Boleto,4800.00",
+].join("\n");
+
 function Sources({
   source,
   onChange,
   sampleFileLoaded,
-  onLoadSample,
+  csvError,
+  onLoadCsvText,
 }: {
   source: string;
   onChange: (value: "connect" | "file" | "assist") => void;
   sampleFileLoaded: string | null;
-  onLoadSample: (fileName: string) => void;
+  csvError: string | null;
+  onLoadCsvText: (text: string, fileName: string) => void;
 }) {
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = (ev) => {
+      const text = ev.target?.result;
+      if (typeof text === "string") {
+        onLoadCsvText(text, file.name);
+      }
+    };
+    reader.readAsText(file, "utf-8");
+  };
+
   const cards = [
     {
       id: "connect",
@@ -429,7 +478,7 @@ function Sources({
       Icon: FileSpreadsheet,
       title: "Importar planilha (CSV/Excel)",
       text: "Envie seu histórico de vendas e contas.",
-      tag: "baixar modelo",
+      tag: "arquivo real ou modelo",
     },
     {
       id: "assist",
@@ -439,6 +488,7 @@ function Sources({
       tag: "atendimento assistido",
     },
   ] as const;
+
   return (
     <div>
       <Header
@@ -473,22 +523,45 @@ function Sources({
             </button>
             {id === "file" && source === id && (
               <div className="mt-3 space-y-2 border-t border-line pt-3">
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept=".csv,text/csv,text/plain"
+                  className="hidden"
+                  onChange={handleFileChange}
+                />
                 <button
                   type="button"
-                  onClick={() => onLoadSample("caixa_setembro_exemplo.csv")}
-                  className="flex min-h-12 w-full items-center justify-center gap-2 rounded-xl border border-dashed border-primary/40 bg-white px-3 text-xs font-semibold text-primary hover:bg-surface"
+                  onClick={() => fileInputRef.current?.click()}
+                  className="flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-primary px-3 text-xs font-semibold text-white transition hover:bg-primary/90"
                 >
                   <Upload className="size-4" />
-                  {sampleFileLoaded
-                    ? `Planilha carregada: ${sampleFileLoaded}`
-                    : "Carregar planilha de exemplo (simulado)"}
+                  Selecionar arquivo .csv do computador
                 </button>
+                <button
+                  type="button"
+                  onClick={() => onLoadCsvText(CSV_SAMPLE_TEXT, "caixa_setembro_exemplo.csv")}
+                  className="flex min-h-11 w-full items-center justify-center gap-2 rounded-xl border border-dashed border-primary/40 bg-white px-3 text-xs font-semibold text-primary hover:bg-surface"
+                >
+                  <FileSpreadsheet className="size-4" />
+                  Carregar planilha de exemplo (simulado)
+                </button>
+                {sampleFileLoaded && (
+                  <div className="rounded-xl border border-ok/30 bg-ok-soft p-2.5 text-xs font-medium text-ok">
+                    ✓ {sampleFileLoaded}
+                  </div>
+                )}
+                {csvError && (
+                  <div className="rounded-xl border border-risk/30 bg-risk-soft p-2.5 text-xs font-medium text-risk">
+                    ⚠️ {csvError}
+                  </div>
+                )}
                 <button
                   type="button"
                   onClick={downloadCsvTemplate}
                   className="flex min-h-10 w-full items-center justify-center gap-1.5 rounded-xl text-xs font-semibold text-primary hover:bg-white/70"
                 >
-                  <Download className="size-3.5" /> Baixar modelo CSV
+                  <Download className="size-3.5" /> Baixar modelo CSV vazio
                 </button>
               </div>
             )}

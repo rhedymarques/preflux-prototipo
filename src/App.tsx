@@ -67,7 +67,7 @@ export default function App() {
   const [horizon, setHorizon] = useState<Horizon>(60);
   const [tab, setTab] = useState<Tab>("inicio");
   const [detail, setDetail] = useState<OptionId | null>(null);
-  const [activeOptionOverlay, setActiveOptionOverlay] = useState<OptionId | null>(null);
+  const [activeOptionOverlays, setActiveOptionOverlays] = useState<OptionId[]>([]);
   const [profileOpen, setProfileOpen] = useState(false);
   const [onboarding, setOnboarding] = useState(
     () => typeof window !== "undefined" && localStorage.getItem("preflux-onboarding") !== "done",
@@ -174,13 +174,24 @@ export default function App() {
     setDetail(id);
   };
 
+  const toggleOptionOverlay = (id: OptionId) => {
+    setActiveOptionOverlays((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id],
+    );
+  };
+
+  const clearOptionOverlays = () => {
+    setActiveOptionOverlays([]);
+  };
+
   const simulateOptionOnMain = (id: OptionId) => {
-    setActiveOptionOverlay(id);
+    setActiveOptionOverlays((prev) => (prev.includes(id) ? prev : [...prev, id]));
     homeScroll.current = 0;
     setDetail(null);
     setTab("preflux");
     setPendingScroll("previsao");
   };
+
 
   const toggleNotification = () => {
     setNotifOpen((v) => !v);
@@ -256,7 +267,7 @@ export default function App() {
     setEntries([]);
     setPaid([]);
     setCustomProfile(null);
-    setActiveOptionOverlay(null);
+    setActiveOptionOverlays([]);
     setBusinessId("bar");
     setProfileOpen(false);
     setDetail(null);
@@ -321,7 +332,7 @@ export default function App() {
             hasUserModifications={hasUserModifications}
             onScreenChange={openDemoScreen}
             onBusinessChange={(id) => {
-              setActiveOptionOverlay(null);
+              setActiveOptionOverlays([]);
               setBusinessId(id);
             }}
             onResetDemo={resetAllData}
@@ -455,6 +466,14 @@ export default function App() {
                             horizon={horizon}
                             onHorizonChange={setHorizon}
                             onSimulateOnMain={simulateOptionOnMain}
+                            isProjected={activeOptionOverlays.includes(detail)}
+                            onToggleProject={(id) => {
+                              toggleOptionOverlay(id);
+                              homeScroll.current = 0;
+                              setDetail(null);
+                              setTab("preflux");
+                              setPendingScroll("previsao");
+                            }}
                             onBack={() => setDetail(null)}
                             onTestOther={() => scrollTo("teste-pix")}
                           />
@@ -462,7 +481,7 @@ export default function App() {
                           <PrefluxHome
                             business={business}
                             onBusinessChange={(id) => {
-                              setActiveOptionOverlay(null);
+                              clearOptionOverlays();
                               setBusinessId(id);
                             }}
                             horizon={horizon}
@@ -470,8 +489,9 @@ export default function App() {
                             onOpenOption={openOption}
                             scrollTo={scrollTo}
                             userChanges={effective.changes}
-                            activeOptionOverlay={activeOptionOverlay}
-                            onClearOptionOverlay={() => setActiveOptionOverlay(null)}
+                            activeOptionOverlays={activeOptionOverlays}
+                            onToggleOptionOverlay={toggleOptionOverlay}
+                            onClearOptionOverlays={clearOptionOverlays}
                           />
                         )}
                       </div>

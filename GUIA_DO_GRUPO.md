@@ -22,7 +22,7 @@ pnpm dev
 Para validar tipagem, testes automatizados e builds:
 ```bash
 pnpm typecheck      # checagem de tipos
-pnpm test           # 7 testes automatizados do motor de caixa
+pnpm test           # 9 testes automatizados do motor de caixa
 pnpm build          # bundle de produção em dist/
 pnpm build:single   # recompila preflux_app.html auto-contido
 ```
@@ -34,7 +34,7 @@ pnpm build:single   # recompila preflux_app.html auto-contido
 1. **Onboarding Rápido (`Onboarding` no painel lateral desktop)**:
    - Mostre que a Preflux é um **aplicativo próprio e independente**.
    - No Passo 2, clique em um exemplo rápido (*Padaria da Ana* ou *Boteco da Vila*) ou digite o **Saldo hoje (R$)** e **Vendas / mês (R$)**.
-   - No Passo 3, mostre as conexões simuladas (*Maquininha*, *Open Finance*, ou *Planilha CSV* clicando em **"Carregar planilha de exemplo"**) e gere a previsão em 1 clique.
+   - No Passo 3, mostre as conexões simuladas (*Maquininha*, *Open Finance*) ou selecione um **arquivo `.csv` real do seu computador** (ou clique em **"Carregar planilha de exemplo"**) para preencher contas e faturamento automaticamente em 1 clique.
 2. **Aba `Início` (Visão Operacional)**:
    - Selecione **Bar do Léo** no seletor de negócios.
    - Destaque o cartão **"Olhar à frente"**, que já exibe o nível de atenção, a sugestão principal e o **Diagnóstico de causa-raiz** (*Descasamento de prazo* vs. *Pressão de margem*).
@@ -44,12 +44,13 @@ pnpm build:single   # recompila preflux_app.html auto-contido
 4. **Aba `Caixa diário` (Reatividade em Tempo Real)**:
    - Clique no botão `+` para registrar uma venda (ex.: `Delivery (app)` ou `Pix`) ou marque uma conta futura como **Paga**.
    - Observe o aviso imediato mostrando como o **menor saldo previsto** mudou e que é possível **desfazer** pagamentos ou excluir lançamentos manuais a qualquer momento.
-5. **Aba `Previsão` e Detalhe das Medidas (`30 dias` vs. `60 dias`)**:
+5. **Aba `Previsão`, Detalhe das Medidas e Plano Combinado (`30 dias` vs. `60 dias`)**:
    - Mostre o gráfico com **caminho central**, **variação possível (IC 95%)** e a pílula automática do **Dia mais apertado**.
-   - Abra uma medida em **"Opções para comparar"** (ex.: *Antecipar parte dos recebíveis* ou *Fazer promoção orientada pelo caixa*) e clique em **"Projetar esta medida no gráfico principal"** para ver a linha laranja tracejada sobreposta à faixa de incerteza.
-   - Role até os simuladores de **Desconto no Pix** e **Limite de parcelas** para demonstrar o cálculo de elasticidade e proteção de margem em tempo real.
+   - **Plano Combinado**: clique no botão `+ Projetar` em mais de uma medida na lista (por exemplo, *Segurar gastos* + *Renegociar prazo*) e veja a linha laranja tracejada somar os efeitos em tempo real, exibindo o ganho acumulado e o aviso comemorativo de superação do déficit.
+   - Role até os simuladores de **Desconto no Pix** e **Limite de parcelas** para demonstrar o cálculo de elasticidade e proteção de margem.
+   - Abra o acordeão **"Como calculamos esta demonstração"** para apresentar a fundamentação científica: modelo `Random Forest` com holdout temporal de 60 dias (MAE de R$ 136,54 vs. R$ 685,32 do baseline — redução de 80,1%) e 2.000 trajetórias de Monte Carlo.
 6. **Tela de `Perfil e conexões`**:
-   - Clique no avatar no topo direito para mostrar a edição rápida do negócio, adição de fontes simuladas e o botão **"Exportar dados"** (que baixa o `.csv` real de 60 dias).
+   - Clique no avatar no topo direito para mostrar a edição rápida do negócio, adição de fontes simuladas (incluindo upload real de CSV) e o botão **"Exportar dados"** (que baixa o `.csv` real de 60 dias).
 
 ---
 

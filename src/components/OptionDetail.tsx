@@ -23,6 +23,8 @@ interface Props {
   horizon?: Horizon;
   onHorizonChange?: (h: Horizon) => void;
   onSimulateOnMain?: (id: OptionId) => void;
+  isProjected?: boolean;
+  onToggleProject?: (id: OptionId) => void;
   onBack: () => void;
   onTestOther: () => void;
 }
@@ -57,6 +59,8 @@ export function OptionDetail({
   horizon = 60,
   onHorizonChange,
   onSimulateOnMain,
+  isProjected = false,
+  onToggleProject,
   onBack,
   onTestOther,
 }: Props) {
@@ -278,14 +282,23 @@ export function OptionDetail({
           para{" "}
           <span className="font-semibold text-ink">{formatBRL(chart.after[chart.minIdx])}</span>.
         </p>
-        {option.effect !== 0 && onSimulateOnMain && (
+        {option.effect !== 0 && (onSimulateOnMain || onToggleProject) && (
           <button
             type="button"
-            onClick={() => onSimulateOnMain(optionId)}
-            className="mt-3 flex min-h-11 w-full items-center justify-center gap-2 rounded-xl border border-primary/30 bg-surface-2 px-3 py-2 text-xs font-semibold text-primary transition hover:bg-surface-3"
+            onClick={() => {
+              if (onToggleProject) onToggleProject(optionId);
+              else onSimulateOnMain?.(optionId);
+            }}
+            className={`mt-3 flex min-h-11 w-full items-center justify-center gap-2 rounded-xl border px-3 py-2 text-xs font-semibold transition ${
+              isProjected
+                ? "border-accent bg-accent text-white shadow-sm hover:bg-accent/90"
+                : "border-primary/30 bg-surface-2 text-primary hover:bg-surface-3"
+            }`}
           >
             <LineChart aria-hidden className="size-4" />
-            Projetar esta medida no gráfico principal (com faixa de incerteza)
+            {isProjected
+              ? "✓ Medida ativa no gráfico principal (clique para remover)"
+              : "Projetar esta medida no gráfico principal (com faixa de incerteza)"}
           </button>
         )}
       </Block>

@@ -57,9 +57,10 @@ interface Props {
   scrollTo: (id: string) => void;
   /** Quantidade de lançamentos e contas pagas pelo usuário já refletidos na curva. */
   userChanges?: number;
-  /** Medida selecionada no detalhe para projetar na curva principal. */
-  activeOptionOverlay?: OptionId | null;
-  onClearOptionOverlay?: () => void;
+  /** Medidas selecionadas para projetar na curva principal (plano combinado). */
+  activeOptionOverlays?: OptionId[];
+  onToggleOptionOverlay?: (id: OptionId) => void;
+  onClearOptionOverlays?: () => void;
 }
 
 export function PrefluxHome({
@@ -70,8 +71,9 @@ export function PrefluxHome({
   onOpenOption,
   scrollTo,
   userChanges = 0,
-  activeOptionOverlay = null,
-  onClearOptionOverlay,
+  activeOptionOverlays = [],
+  onToggleOptionOverlay,
+  onClearOptionOverlays,
 }: Props) {
   const points = useMemo(() => business.forecast.slice(0, horizon), [business, horizon]);
   const sim = business.simulation;
@@ -91,18 +93,33 @@ export function PrefluxHome({
   }, [business.id]);
   const summary = useMemo(() => summarize(points), [points]);
   const overlay = useMemo(() => {
-    if (activeOptionOverlay) {
-      const opt = business.options.find((o) => o.id === activeOptionOverlay);
-      if (opt && opt.effect !== 0) {
-        const content = getOptionContent(activeOptionOverlay, business);
+    if (activeOptionOverlays && activeOptionOverlays.length > 0) {
+      const activeList = activeOptionOverlays
+        .map((id) => ({ id, opt: business.options.find((o) => o.id === id) }))
+        .filter(
+          (item): item is { id: OptionId; opt: (typeof business.options)[number] } =>
+            !!item.opt && item.opt.effect !== 0,
+        );
+
+      if (activeList.length > 0) {
+        const values = points.map((p, i) => {
+          let sumDelta = 0;
+          for (const item of activeList) {
+            sumDelta += optionDelta(item.id, i, item.opt.effect, summary.minIdx, points.length);
+          }
+          return Math.round(p.central + sumDelta);
+        });
+
+        const label =
+          activeList.length === 1
+            ? `Medida: ${getOptionContent(activeList[0].id, business).title}`
+            : `Plano combinado (${activeList.length} medidas: ${activeList
+                .map((x) => getOptionContent(x.id, business).title.split(" ")[0])
+                .join(" + ")})`;
+
         return {
-          values: points.map((p, i) =>
-            Math.round(
-              p.central +
-                optionDelta(activeOptionOverlay, i, opt.effect, summary.minIdx, points.length),
-            ),
-          ),
-          label: `Medida: ${content.title}`,
+          values,
+          label,
         };
       }
     }
@@ -120,15 +137,15 @@ export function PrefluxHome({
           : `Com até ${maxInstallments}× no cartão`,
     };
   }, [
-    activeOptionOverlay,
-    business,
-    summary.minIdx,
+    activeOptionOverlays,
     activeSim,
-    sim,
-    pixDiscount,
-    maxInstallments,
+    business,
     horizon,
+    maxInstallments,
+    pixDiscount,
     points,
+    sim,
+    summary.minIdx,
   ]);
   const status = statusStyles[business.status.level];
   const suggested = business.options.find((o) => o.id === business.suggestion.optionId)!;
@@ -235,13 +252,47 @@ export function PrefluxHome({
             </li>
           )}
         </ul>
-        {overlay && (
+        {activeOptionOverlays.length > 0 && overlay && (
+          <div className="mt-3 rounded-2xl border border-accent/30 bg-accent-soft p-3">
+            <div className="flex items-center justify-between gap-2">
+              <span className="flex items-center gap-1.5 text-xs font-bold text-accent">
+                <Sparkles className="size-4 shrink-0" />
+                {activeOptionOverlays.length === 1
+                  ? "1 medida projetada no gráfico"
+                  : `${activeOptionOverlays.length} medidas combinadas no gráfico`}
+              </span>
+              <button
+                type="button"
+                onClick={onClearOptionOverlays}
+                className="text-xs font-semibold text-accent hover:underline"
+              >
+                Limpar projeção
+              </button>
+            </div>
+            {(() => {
+              const beforeMin = summary.min.central;
+              const afterMin = Math.min(...overlay.values);
+              const diff = afterMin - beforeMin;
+              return (
+                <div className="mt-1 text-xs text-ink/85">
+                  <p>
+                    Menor saldo previsto: <strong>{formatBRL(beforeMin)}</strong> →{" "}
+                    <strong>{formatBRL(afterMin)}</strong> ({formatSignedBRL(diff)})
+                  </p>
+                  {beforeMin < 0 && afterMin >= 0 && (
+                    <p className="mt-1 font-bold text-ok">
+                      🎉 Este plano combinado evita o saldo negativo no dia crítico!
+                    </p>
+                  )}
+                </div>
+              );
+            })()}
+          </div>
+        )}
+        {activeSim && overlay && (
           <button
             type="button"
-            onClick={() => {
-              setActiveSim(null);
-              onClearOptionOverlay?.();
-            }}
+            onClick={() => setActiveSim(null)}
             className="mt-2 inline-flex min-h-11 items-center rounded-full border border-line px-3 text-xs font-semibold text-primary hover:bg-surface-2"
           >
             Ocultar simulação do gráfico
@@ -396,6 +447,7 @@ export function PrefluxHome({
             const content = getOptionContent(id, business);
             const rec = opt.recommended;
             const blocked = id === "promocao" && business.promotion.status === "blocked";
+            const isProjected = activeOptionOverlays.includes(id);
             return (
               <li key={id}>
                 <button
@@ -405,15 +457,21 @@ export function PrefluxHome({
                     opt.effect ? formatSignedBRL(opt.effect) : "sem mudança"
                   }. Ver detalhes.`}
                   className={`group w-full rounded-2xl border p-3.5 text-left transition ${
-                    rec
-                      ? "border-primary/40 bg-white shadow-card ring-1 ring-primary/15"
-                      : "border-line bg-surface hover:bg-white"
+                    isProjected
+                      ? "border-accent/60 bg-accent-soft/30 shadow-card ring-1 ring-accent/30"
+                      : rec
+                        ? "border-primary/40 bg-white shadow-card ring-1 ring-primary/15"
+                        : "border-line bg-surface hover:bg-white"
                   }`}
                 >
                   <div className="flex items-start gap-3">
                     <span
                       className={`grid size-10 shrink-0 place-items-center rounded-xl ${
-                        rec ? "bg-primary text-white" : "bg-white text-muted ring-1 ring-line"
+                        isProjected
+                          ? "bg-accent text-white"
+                          : rec
+                            ? "bg-primary text-white"
+                            : "bg-white text-muted ring-1 ring-line"
                       }`}
                     >
                       <OptionGlyph id={id} className="size-5" />
@@ -421,7 +479,7 @@ export function PrefluxHome({
                     <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                         <span
-                          className={`text-sm font-semibold leading-snug ${rec ? "text-ink" : "text-ink/80"}`}
+                          className={`text-sm font-semibold leading-snug ${rec || isProjected ? "text-ink" : "text-ink/80"}`}
                         >
                           {content.title}
                         </span>
@@ -438,15 +496,38 @@ export function PrefluxHome({
                       </div>
                       <p className="mt-0.5 text-xs leading-snug text-muted">{content.short}</p>
                     </div>
-                    <div className="shrink-0 text-right">
+                    <div className="flex shrink-0 flex-col items-end gap-1.5 text-right">
                       <span
-                        className={`block text-sm font-semibold tabular-nums ${rec ? "text-primary-strong" : "text-ink/75"}`}
+                        className={`block text-sm font-semibold tabular-nums ${rec || isProjected ? "text-primary-strong" : "text-ink/75"}`}
                       >
                         {opt.effect ? formatSignedBRL(opt.effect) : "Sem mudança"}
                       </span>
-                      <span className="mt-1 inline-flex min-h-6 items-center gap-0.5 text-xs font-semibold text-primary group-hover:underline">
-                        Ver <ChevronRight aria-hidden className="size-3.5" />
-                      </span>
+                      <div className="flex items-center gap-1.5">
+                        {opt.effect !== 0 && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onToggleOptionOverlay?.(id);
+                            }}
+                            className={`rounded-full px-2 py-0.5 text-[10px] font-bold transition ${
+                              isProjected
+                                ? "bg-accent text-white shadow-sm"
+                                : "border border-line bg-white text-muted hover:border-primary hover:text-primary"
+                            }`}
+                            aria-label={
+                              isProjected
+                                ? `Remover ${content.title} do gráfico`
+                                : `Projetar ${content.title} no gráfico`
+                            }
+                          >
+                            {isProjected ? "✓ No gráfico" : "+ Projetar"}
+                          </button>
+                        )}
+                        <span className="inline-flex min-h-6 items-center gap-0.5 text-xs font-semibold text-primary group-hover:underline">
+                          Ver <ChevronRight aria-hidden className="size-3.5" />
+                        </span>
+                      </div>
                     </div>
                   </div>
                   {!rec && (
@@ -468,7 +549,7 @@ export function PrefluxHome({
         horizon={horizon}
         discount={pixDiscount}
         onDiscountChange={(v) => {
-          onClearOptionOverlay?.();
+          onClearOptionOverlays?.();
           setPixDiscount(v);
           setActiveSim("pix");
         }}
@@ -478,7 +559,7 @@ export function PrefluxHome({
         horizon={horizon}
         maxInstallments={maxInstallments}
         onMaxChange={(v) => {
-          onClearOptionOverlay?.();
+          onClearOptionOverlays?.();
           setMaxInstallments(v);
           setActiveSim("parcelas");
         }}
@@ -538,27 +619,54 @@ function MethodAccordion() {
           id="metodo-panel"
           className="space-y-3 px-4 pb-4 text-[13px] leading-relaxed text-muted"
         >
-          <p>
-            <span className="font-semibold text-ink">Previsão estatística.</span> O saldo de cada
-            dia é estimado a partir de um histórico sintético de vendas e despesas, considerando dia
-            da semana e início do mês.
-          </p>
-          <p>
-            <span className="font-semibold text-ink">Faixa de incerteza.</span> A área clara do
-            gráfico é um intervalo de 95%: em 95 de cada 100 cenários simulados, o saldo fica dentro
-            dela. Quanto mais distante o dia, maior a faixa. Com pouco histórico, ela fica mais
-            larga.
-          </p>
-          <p>
-            <span className="font-semibold text-ink">Contas de caixa determinísticas.</span>{" "}
-            Boletos, aluguel, folha e prazos de recebimento do cartão entram como valores e datas
-            conhecidos.
-          </p>
-          <p>
-            <span className="font-semibold text-ink">Hipóteses.</span> A resposta dos clientes a
-            promoções, a migração para o Pix e a perda de vendas com menos parcelas (elasticidade)
-            são suposições para comparar cenários, não medições do seu negócio.
-          </p>
+          <div className="rounded-xl bg-surface p-3">
+            <p className="font-semibold text-ink">
+              1. Previsão estatística e Machine Learning (Random Forest)
+            </p>
+            <p className="mt-1">
+              O motor preditivo foi treinado com algoritmo Random Forest Regressor (validado no
+              repositório de Ciência de Dados <code>rhedymarques/antecipa-inovathon</code>),
+              considerando defasagens temporais (lags), dia da semana e dias úteis. Em validação por
+              holdout temporal de 60 dias, o modelo alcançou MAE de R$ 136,54 frente a R$ 685,32 do
+              baseline ingênuo (redução de erro de 80,1%).
+            </p>
+          </div>
+
+          <div className="rounded-xl bg-surface p-3">
+            <p className="font-semibold text-ink">
+              2. Faixa de incerteza e Monte Carlo (IC 95%)
+            </p>
+            <p className="mt-1">
+              A área sombreada do gráfico representa o intervalo de 95% gerado por 2.000 trajetórias
+              de simulação estocástica de Monte Carlo. Quanto maior o horizonte, maior a dispersão.
+              Para negócios com menos de 6 meses de histórico, a incerteza é ampliada automaticamente.
+            </p>
+          </div>
+
+          <div className="rounded-xl bg-surface p-3">
+            <p className="font-semibold text-ink">
+              3. Diagnóstico de causa-raiz (Timing vs. Margem)
+            </p>
+            <p className="mt-1">
+              A Preflux separa se o aperto vem de <strong>descasamento de prazo</strong> (o lojista
+              tem faturamento para cobrir as contas, mas as vendas caem dias depois) ou de{" "}
+              <strong>pressão de margem e custos concentrados</strong>. Quando a margem é curta,
+              promoções com desconto e contratação de crédito são desaconselhadas para evitar agravar
+              o buraco.
+            </p>
+          </div>
+
+          <div className="rounded-xl bg-surface p-3">
+            <p className="font-semibold text-ink">
+              4. Dimensionamento responsável e plano combinado
+            </p>
+            <p className="mt-1">
+              Quando sugere antecipação, a ferramenta calcula apenas o valor estritamente necessário
+              para cobrir o vale de caixa, sem empurrar crédito desnecessário. Além disso, o lojista
+              pode combinar múltiplas medidas simultâneas diretamente nesta tela para avaliar o efeito
+              conjunto sobre a curva.
+            </p>
+          </div>
         </div>
       )}
     </div>

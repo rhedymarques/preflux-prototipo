@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { businesses, operationalData, START_DATE, isoAddDays } from "../src/data/mockData.ts";
+import { businesses, operationalData, START_DATE, isoAddDays, optionDelta } from "../src/data/mockData.ts";
 import { summarize } from "../src/lib/forecast.ts";
 import { applyLedger, entryArrivals, type LedgerEntry, type PaidRecord } from "../src/lib/ledger.ts";
 import { paymentTerms, pendingFromWeek } from "../src/lib/receivables.ts";
@@ -168,3 +168,76 @@ test("Negócio personalizado escala saldo inicial e faturamento mensal corretame
     Math.round(defaults.monthlySales * 1.5),
   );
 });
+
+test("Parser client-side de CSV extrai lançamentos, contas a pagar e valores corretamente", async () => {
+  const { parseCustomCSV, parseNumericValue } = await import("../src/lib/csvParser.ts");
+
+  // Testa conversão de valores BRL e numéricos
+  assert.equal(parseNumericValue("1240.00"), 1240);
+  assert.equal(parseNumericValue("1.250,50"), 1250.5);
+  assert.equal(parseNumericValue("R$ 3.500,00"), 3500);
+
+  // Testa CSV padrão do modelo
+  const csvSample = [
+    "data,descricao,tipo,categoria,forma_pagamento,valor_brl",
+    "2026-09-15,Vendas do dia no Pix,entrada,Vendas,Pix,890.00",
+    "2026-09-15,Vendas no cartao de credito,entrada,Vendas,Credito a vista,1240.00",
+    "2026-09-20,Fornecedor de bebidas,saida,Fornecedor,Boleto,3200.00",
+    "2026-10-05,Aluguel do imovel,saida,Aluguel,Boleto,3500.00",
+  ].join("\n");
+
+  const res = parseCustomCSV(csvSample, "caixa.csv");
+  assert.equal(res.success, true);
+  assert.equal(res.validRows, 4);
+  assert.equal(res.totalInflow, 890 + 1240);
+  assert.equal(res.totalOutflow, 3200 + 3500);
+  assert.equal(res.bills.length, 2);
+  assert.ok(res.bills.some((b) => b.label.includes("Aluguel") && b.amount === 3500 && b.day === 5));
+  assert.ok(res.bills.some((b) => b.label.includes("Fornecedor") && b.amount === 3200 && b.day === 20));
+
+  // Testa CSV com delimitador ponto-e-vírgula e formato brasileiro
+  const csvBR = [
+    "data;descricao;tipo;valor",
+    "10/09/2026;Taxa de maquininha;saida;150,50",
+    "12/09/2026;Venda balcão;entrada;450,00",
+  ].join("\n");
+  const resBR = parseCustomCSV(csvBR, "extrato.csv");
+  assert.equal(resBR.success, true);
+  assert.equal(resBR.validRows, 2);
+  assert.equal(resBR.totalInflow, 450);
+  assert.equal(resBR.totalOutflow, 151); // 150.5 arredondado
+  assert.equal(resBR.bills[0].day, 10);
+
+  // Testa CSV vazio
+  const resEmpty = parseCustomCSV("");
+  assert.equal(resEmpty.success, false);
+});
+
+test("Plano combinado de múltiplas medidas soma deltas e melhora o saldo no dia mais apertado", () => {
+  const loja = businesses.find((b) => b.id === "loja")!;
+  const points = loja.forecast;
+  const summary = summarize(points);
+  const minIdx = summary.minIdx;
+
+  const optGastos = loja.options.find((o) => o.id === "gastos")!;
+  const optFornecedor = loja.options.find((o) => o.id === "fornecedor")!;
+
+  assert.ok(optGastos.effect > 0);
+  assert.ok(optFornecedor.effect > 0);
+
+  const deltaGastos = optionDelta("gastos", minIdx, optGastos.effect, minIdx, points.length);
+  const deltaFornecedor = optionDelta("fornecedor", minIdx, optFornecedor.effect, minIdx, points.length);
+
+  assert.equal(deltaGastos, optGastos.effect);
+  assert.equal(deltaFornecedor, optFornecedor.effect);
+
+  const combinedAtMin = points[minIdx].central + deltaGastos + deltaFornecedor;
+  assert.equal(
+    combinedAtMin,
+    points[minIdx].central + optGastos.effect + optFornecedor.effect,
+    "Soma dos deltas no dia mais apertado deve ser exatamente aditiva",
+  );
+  assert.ok(combinedAtMin > points[minIdx].central);
+});
+
+

@@ -10,20 +10,20 @@ Protótipo acadêmico de alta fidelidade (**UFSCar Labs · Inovathon**) da **Pre
 
 1. **Onboarding em 3 passos com criação de negócio personalizado (`Meu negócio`)**:
    - Escolha de nome, ramo de atividade, tempo de operação, **saldo hoje (R$)** e **vendas mensais (R$)** (ou preenchimento rápido com exemplos como *Padaria da Ana*, *Boteco da Vila* e *Ateliê Sol*).
-   - Simulação de conexão com maquininha, banco via Open Finance, importação de planilha CSV (com modelo para download e carga simulada em 1 clique) ou cadastro guiado de contas fixas.
+   - Simulação de conexão com maquininha, banco via Open Finance, **importação real de planilha CSV do computador** (via parser client-side inteligente), carga de exemplo em 1 clique ou cadastro guiado de contas fixas.
    - Gera uma série de 60 dias escalada ao porte real informado e inclui o alerta de incerteza ampliada quando o negócio tem menos de 6 meses de histórico.
 
 2. **Previsão de Caixa (30 e 60 dias) com Faixa de Incerteza (IC 95%)**:
    - Gráfico SVG interativo (toque, mouse e teclado) com **caminho central**, **variação possível (IC 95%)**, **marcador e pílula do dia mais apertado** e **sobreposição laranja tracejada** de cenários simulados.
    - **Diagnóstico de causa-raiz** explícito nos cartões de situação (*descasamento de prazo* vs. *pressão de margem e saídas concentradas* vs. *caixa saudável* vs. *pouco histórico*).
 
-3. **5 Medidas Comparáveis com Projeção no Gráfico Principal**:
+3. **5 Medidas Comparáveis e Plano de Ação Combinado**:
    - *Antecipar parte dos recebíveis* (com dimensionamento do valor bruto, taxa estimada ~2% a.m. e líquido necessário para cobrir apenas o vale do caixa, além de aviso de independência da Preflux).
    - *Renegociar prazo com fornecedor* (empurrando boletos para depois do repasse das vendas).
    - *Fazer promoção orientada pelo caixa* (combos com estoque já pago ou trava de segurança quando promoção sem margem agravaria o furo).
    - *Segurar gastos variáveis por 15 dias*.
    - *Dar desconto no Pix ou limitar parcelas no cartão*.
-   - Qualquer medida com efeito no caixa pode ser projetada diretamente na curva principal de 30 ou 60 dias.
+   - **Plano Combinado**: permite selecionar 2 ou mais medidas simultâneas diretamente na lista ou no detalhe, projetando a soma aditiva dos deltas no gráfico principal com comparativo de impacto no dia mais crítico e aviso comemorativo caso evite o saldo negativo.
 
 4. **Simuladores Interativos em Tempo Real**:
    - **Desconto no Pix (0% a 5%)**: calcula migração com retornos decrescentes, economia de MDR do cartão, custo líquido por real antecipado e alerta de proteção de margem (> 20% da margem).
@@ -83,7 +83,7 @@ Todos os comandos abaixo foram verificados e devem rodar com código `0`:
 # Verificar tipagem TypeScript
 pnpm typecheck
 
-# Executar testes automatizados do motor financeiro (7 testes)
+# Executar testes automatizados do motor financeiro (9 testes)
 pnpm test
 
 # Gerar build de produção padrão em dist/
