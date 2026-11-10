@@ -56,17 +56,20 @@ Você pode visualizar e testar o protótipo de 3 maneiras:
 > pnpm build:single
 > ```
 
-### Opção 2 — Executar localmente no seu computador (Ambiente de desenvolvimento)
+### Opção 2 — Executar o MVP Completo (Frontend + Backend FastAPI Multi-Tenant)
 Clone o repositório no seu computador e execute:
 
 ```bash
-# 1. Instalar dependências
-pnpm install   # ou npm install
+# 1. Instalar dependências do frontend
+pnpm install
 
-# 2. Iniciar servidor local
-pnpm dev       # ou npm run dev
+# 2. Iniciar o Backend FastAPI (Porta 8000 · SQLite local automático + pronto para Supabase RLS)
+pnpm dev:api
+
+# 3. Em outro terminal, iniciar o Frontend PWA
+pnpm dev
 ```
-Abra o link exibido no seu terminal (por exemplo, `http://localhost:5173`) no seu navegador local.
+Quando o backend está ativo, o cabeçalho exibe **`MVP · API ativa`**, habilitando login sem senha (código OTP de 6 dígitos), persistência multi-empresa em banco de dados e gravação real na tabela `action_outcomes` (*Data Flywheel*). Para produção no Supabase, basta executar [`backend/schema_postgres_supabase.sql`](backend/schema_postgres_supabase.sql) no SQL Editor.
 
 ### Opção 3 — GitHub Pages (Link público na web)
 O repositório já conta com o workflow [`.github/workflows/deploy-pages.yml`](.github/workflows/deploy-pages.yml) preparado:
@@ -83,8 +86,11 @@ Todos os comandos abaixo foram verificados e devem rodar com código `0`:
 # Verificar tipagem TypeScript
 pnpm typecheck
 
-# Executar testes automatizados do motor financeiro (9 testes)
+# Executar testes automatizados do frontend e motor (11 testes)
 pnpm test
+
+# Executar testes automatizados do backend FastAPI (6 suítes: FEBRABAN, OFX, Auth RLS, Engine, Endpoints)
+pnpm test:api
 
 # Gerar build de produção padrão em dist/
 pnpm build
@@ -101,3 +107,4 @@ pnpm build:single
 - **Christian Hugo Cavalcante dos Santos**
 - **Otávio Martinez**
 - **Matheus Oliveira**
+

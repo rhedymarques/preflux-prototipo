@@ -1,0 +1,417 @@
+"""
+Camada de Persistência Multi-Tenant do MVP Preflux.
+Opera por padrão com SQLite local (`backend/preflux_mvp.db`) sem necessidade de chaves externas,
+mantendo isolamento estrito por `company_id` e `owner_user_id` equivalente às políticas RLS do Supabase.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import hmac
+import json
+import os
+import secrets
+import sqlite3
+import time
+import uuid
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+
+
+DEFAULT_DB_PATH = os.environ.get(
+    "PREFLUX_SQLITE_PATH",
+    str(Path(__file__).resolve().parent / "preflux_mvp.db"),
+)
+AUTH_SECRET = os.environ.get("PREFLUX_AUTH_SECRET", "preflux-ufscar-dev-secret-2026")
+
+
+def get_connection(db_path: Optional[str] = None) -> sqlite3.Connection:
+    path = db_path or DEFAULT_DB_PATH
+    conn = sqlite3.connect(path, check_same_thread=False)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON;")
+    return conn
+
+
+def init_db(db_path: Optional[str] = None) -> None:
+    conn = get_connection(db_path)
+    with conn:
+        conn.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS users (
+                id TEXT PRIMARY KEY,
+                contact TEXT UNIQUE NOT NULL,
+                name TEXT NOT NULL DEFAULT '',
+                created_at INTEGER NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS auth_codes (
+                contact TEXT PRIMARY KEY,
+                code TEXT NOT NULL,
+                expires_at INTEGER NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS sessions (
+                token TEXT PRIMARY KEY,
+                user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                company_id TEXT NOT NULL,
+                created_at INTEGER NOT NULL,
+                expires_at INTEGER NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS companies (
+                id TEXT PRIMARY KEY,
+                owner_user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                name TEXT NOT NULL,
+                cnpj TEXT NOT NULL DEFAULT '',
+                segment TEXT NOT NULL DEFAULT 'Bar e restaurante',
+                tax_regime TEXT NOT NULL DEFAULT 'Simples Nacional',
+                tenure TEXT NOT NULL DEFAULT 'Mais de 2 anos',
+                initial_balance REAL NOT NULL DEFAULT 4200.0,
+                monthly_sales REAL NOT NULL DEFAULT 62000.0,
+                source TEXT NOT NULL DEFAULT 'connect',
+                coverage_mode TEXT NOT NULL DEFAULT 'full_cash',
+                encumbered_receivables_pct REAL NOT NULL DEFAULT 0.0,
+                history_days INTEGER NOT NULL DEFAULT 14,
+                updated_at INTEGER NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS bills (
+                id TEXT NOT NULL,
+                company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+                label TEXT NOT NULL,
+                amount REAL NOT NULL,
+                day INTEGER NOT NULL,
+                category TEXT NOT NULL DEFAULT 'Fixo',
+                PRIMARY KEY (company_id, id)
+            );
+
+            CREATE TABLE IF NOT EXISTS ledger_entries (
+                id TEXT NOT NULL,
+                company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+                kind TEXT NOT NULL,
+                amount REAL NOT NULL,
+                method TEXT NOT NULL,
+                description TEXT NOT NULL,
+                category TEXT NOT NULL DEFAULT 'Geral',
+                date TEXT NOT NULL,
+                future INTEGER NOT NULL DEFAULT 0,
+                due_date TEXT,
+                installments INTEGER NOT NULL DEFAULT 1,
+                reconciled_acquirer INTEGER NOT NULL DEFAULT 0,
+                created_at INTEGER NOT NULL,
+                PRIMARY KEY (company_id, id)
+            );
+
+            CREATE TABLE IF NOT EXISTS paid_records (
+                company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+                payable_id TEXT NOT NULL,
+                paid_date TEXT NOT NULL,
+                PRIMARY KEY (company_id, payable_id)
+            );
+
+            CREATE TABLE IF NOT EXISTS action_outcomes (
+                id TEXT PRIMARY KEY,
+                company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+                segment TEXT NOT NULL,
+                diagnosis_cause TEXT NOT NULL,
+                option_id TEXT NOT NULL,
+                min_balance_before REAL NOT NULL,
+                estimated_effect REAL NOT NULL,
+                realized_balance_d15 REAL,
+                status TEXT NOT NULL DEFAULT 'committed',
+                notes TEXT NOT NULL DEFAULT '',
+                created_at INTEGER NOT NULL
+            );
+            """
+        )
+    conn.close()
+
+
+def create_otp_code(contact: str, db_path: Optional[str] = None) -> str:
+    """Gera código OTP de 6 dígitos para login sem senha (e-mail ou WhatsApp)."""
+    clean_contact = contact.strip().lower()
+    code = f"{secrets.randbelow(900000) + 100000}"
+    expires = int(time.time()) + 600  # 10 minutos
+    conn = get_connection(db_path)
+    with conn:
+        conn.execute(
+            """
+            INSERT INTO auth_codes (contact, code, expires_at)
+            VALUES (?, ?, ?)
+            ON CONFLICT(contact) DO UPDATE SET code = excluded.code, expires_at = excluded.expires_at
+            """,
+            (clean_contact, code, expires),
+        )
+    conn.close()
+    print(f"[PREFLUX AUTH] Código de acesso para {clean_contact}: {code} (válido por 10 min)")
+    return code
+
+
+def verify_otp_and_create_session(
+    contact: str,
+    code: str,
+    business_name: str = "Meu Negócio",
+    db_path: Optional[str] = None,
+) -> Optional[Dict[str, Any]]:
+    clean_contact = contact.strip().lower()
+    now = int(time.time())
+    conn = get_connection(db_path)
+    row = conn.execute(
+        "SELECT code, expires_at FROM auth_codes WHERE contact = ?",
+        (clean_contact,),
+    ).fetchone()
+
+    if not row or row["code"] != code.strip() or row["expires_at"] < now:
+        conn.close()
+        return None
+
+    with conn:
+        conn.execute("DELETE FROM auth_codes WHERE contact = ?", (clean_contact,))
+        user = conn.execute("SELECT * FROM users WHERE contact = ?", (clean_contact,)).fetchone()
+        if not user:
+            user_id = str(uuid.uuid4())
+            conn.execute(
+                "INSERT INTO users (id, contact, name, created_at) VALUES (?, ?, ?, ?)",
+                (user_id, clean_contact, business_name, now),
+            )
+        else:
+            user_id = user["id"]
+
+        company = conn.execute(
+            "SELECT * FROM companies WHERE owner_user_id = ? ORDER BY updated_at DESC LIMIT 1",
+            (user_id,),
+        ).fetchone()
+
+        if not company:
+            company_id = str(uuid.uuid4())
+            conn.execute(
+                """
+                INSERT INTO companies (
+                    id, owner_user_id, name, segment, tax_regime, tenure,
+                    initial_balance, monthly_sales, source, coverage_mode,
+                    encumbered_receivables_pct, history_days, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    company_id,
+                    user_id,
+                    business_name or "Meu Negócio",
+                    "Bar e restaurante",
+                    "Simples Nacional",
+                    "Mais de 2 anos",
+                    4200.0,
+                    62000.0,
+                    "connect",
+                    "full_cash",
+                    0.0,
+                    14,
+                    now,
+                ),
+            )
+            default_bills = [
+                ("aluguel", "Aluguel comercial", 3200.0, 5, "Ocupação"),
+                ("folha", "Folha de pagamento (5º dia útil)", 5500.0, 7, "Folha"),
+                ("fornecedor", "Fornecedor principal", 4800.0, 10, "Fornecedor"),
+                ("das", "DAS Simples Nacional", 1950.0, 20, "Impostos"),
+            ]
+            for b_id, label, amount, day, cat in default_bills:
+                conn.execute(
+                    "INSERT INTO bills (id, company_id, label, amount, day, category) VALUES (?, ?, ?, ?, ?, ?)",
+                    (b_id, company_id, label, amount, day, cat),
+                )
+        else:
+            company_id = company["id"]
+
+        raw_token = f"{user_id}:{company_id}:{secrets.token_hex(16)}"
+        sig = hmac.new(AUTH_SECRET.encode(), raw_token.encode(), hashlib.sha256).hexdigest()[:24]
+        token = f"pfx_{raw_token}_{sig}"
+        conn.execute(
+            "INSERT INTO sessions (token, user_id, company_id, created_at, expires_at) VALUES (?, ?, ?, ?, ?)",
+            (token, user_id, company_id, now, now + 86400 * 30),
+        )
+
+    state = get_company_state(company_id, user_id, db_path=db_path)
+    conn.close()
+    return {
+        "token": token,
+        "user": {"id": user_id, "contact": clean_contact},
+        "company": state,
+    }
+
+
+def get_session_context(token: Optional[str], db_path: Optional[str] = None) -> Optional[Dict[str, str]]:
+    if not token:
+        return None
+    clean = token.replace("Bearer ", "").strip()
+    now = int(time.time())
+    conn = get_connection(db_path)
+    row = conn.execute(
+        "SELECT s.user_id, s.company_id, u.contact FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token = ? AND s.expires_at > ?",
+        (clean, now),
+    ).fetchone()
+    conn.close()
+    if not row:
+        return None
+    return {
+        "user_id": row["user_id"],
+        "company_id": row["company_id"],
+        "contact": row["contact"],
+        "token": clean,
+    }
+
+
+def get_company_state(company_id: str, user_id: str, db_path: Optional[str] = None) -> Optional[Dict[str, Any]]:
+    """Retorna o estado completo do negócio garantindo isolamento multi-tenant (owner_user_id == user_id)."""
+    conn = get_connection(db_path)
+    comp = conn.execute(
+        "SELECT * FROM companies WHERE id = ? AND owner_user_id = ?",
+        (company_id, user_id),
+    ).fetchone()
+    if not comp:
+        conn.close()
+        return None
+
+    bills = [
+        dict(r)
+        for r in conn.execute(
+            "SELECT id, label, amount, day, category FROM bills WHERE company_id = ? ORDER BY day ASC",
+            (company_id,),
+        ).fetchall()
+    ]
+    entries = [
+        {
+            "id": r["id"],
+            "businessId": "custom",
+            "kind": r["kind"],
+            "amount": r["amount"],
+            "method": r["method"],
+            "description": r["description"],
+            "category": r["category"],
+            "date": r["date"],
+            "future": bool(r["future"]),
+            "dueDate": r["due_date"],
+            "installments": r["installments"],
+            "reconciledAcquirer": bool(r["reconciled_acquirer"]),
+        }
+        for r in conn.execute(
+            "SELECT * FROM ledger_entries WHERE company_id = ? ORDER BY created_at DESC",
+            (company_id,),
+        ).fetchall()
+    ]
+    paid = [
+        {
+            "payableId": r["payable_id"],
+            "businessId": "custom",
+            "paidDate": r["paid_date"],
+        }
+        for r in conn.execute(
+            "SELECT * FROM paid_records WHERE company_id = ?",
+            (company_id,),
+        ).fetchall()
+    ]
+    outcomes = [
+        dict(r)
+        for r in conn.execute(
+            "SELECT * FROM action_outcomes WHERE company_id = ? ORDER BY created_at DESC LIMIT 20",
+            (company_id,),
+        ).fetchall()
+    ]
+    conn.close()
+
+    coverage_mode = "full_cash" if len(bills) > 0 else "sales_only"
+    return {
+        "id": comp["id"],
+        "name": comp["name"],
+        "cnpj": comp["cnpj"],
+        "segment": comp["segment"],
+        "taxRegime": comp["tax_regime"],
+        "tenure": comp["tenure"],
+        "initialBalance": comp["initial_balance"],
+        "monthlySales": comp["monthly_sales"],
+        "source": comp["source"],
+        "coverageMode": coverage_mode,
+        "encumberedReceivablesPct": comp["encumbered_receivables_pct"],
+        "historyDays": comp["history_days"],
+        "bills": bills,
+        "entries": entries,
+        "paid": paid,
+        "outcomes": outcomes,
+    }
+
+
+def upsert_company_profile(
+    company_id: str,
+    user_id: str,
+    payload: Dict[str, Any],
+    db_path: Optional[str] = None,
+) -> Optional[Dict[str, Any]]:
+    conn = get_connection(db_path)
+    comp = conn.execute(
+        "SELECT * FROM companies WHERE id = ? AND owner_user_id = ?",
+        (company_id, user_id),
+    ).fetchone()
+    if not comp:
+        conn.close()
+        return None
+
+    bills = payload.get("bills")
+    coverage_mode = payload.get("coverageMode")
+    if bills is not None:
+        coverage_mode = "full_cash" if len([b for b in bills if float(b.get("amount", 0)) > 0]) > 0 else "sales_only"
+    elif not coverage_mode:
+        coverage_mode = comp["coverage_mode"]
+
+    with conn:
+        conn.execute(
+            """
+            UPDATE companies
+            SET name = ?,
+                segment = ?,
+                tax_regime = ?,
+                tenure = ?,
+                initial_balance = ?,
+                monthly_sales = ?,
+                source = ?,
+                coverage_mode = ?,
+                encumbered_receivables_pct = ?,
+                history_days = ?,
+                updated_at = ?
+            WHERE id = ? AND owner_user_id = ?
+            """,
+            (
+                payload.get("name", comp["name"]),
+                payload.get("segment", comp["segment"]),
+                payload.get("taxRegime", comp["tax_regime"]),
+                payload.get("tenure", comp["tenure"]),
+                float(payload.get("initialBalance", comp["initial_balance"])),
+                float(payload.get("monthlySales", comp["monthly_sales"])),
+                payload.get("source", comp["source"]),
+                coverage_mode,
+                float(payload.get("encumberedReceivablesPct", comp["encumbered_receivables_pct"])),
+                int(payload.get("historyDays", comp["history_days"])),
+                int(time.time()),
+                company_id,
+                user_id,
+            ),
+        )
+        if bills is not None:
+            conn.execute("DELETE FROM bills WHERE company_id = ?", (company_id,))
+            for idx, b in enumerate(bills):
+                amt = float(b.get("amount", 0))
+                if amt <= 0:
+                    continue
+                b_id = str(b.get("id") or f"bill-{idx + 1}")
+                conn.execute(
+                    "INSERT INTO bills (id, company_id, label, amount, day, category) VALUES (?, ?, ?, ?, ?, ?)",
+                    (
+                        b_id,
+                        company_id,
+                        str(b.get("label") or "Conta fixa"),
+                        amt,
+                        min(28, max(1, int(b.get("day", 10)))),
+                        str(b.get("category") or "Fixo"),
+                    ),
+                )
+    conn.close()
+    return get_company_state(company_id, user_id, db_path=db_path)

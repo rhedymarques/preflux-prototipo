@@ -43,6 +43,7 @@ import { formatBRL, formatShortDate } from "./lib/format";
 import { Onboarding } from "./components/Onboarding";
 import { ProfileScreen } from "./components/ProfileScreen";
 import { PrefluxBrand, PrefluxIcon } from "./components/PrefluxBrand";
+import { checkApiHealth, syncCompanyToBackend } from "./lib/apiClient";
 
 type Tab = "inicio" | "vendas" | "caixa" | "preflux";
 type DemoScreen = "onboarding" | Tab;
@@ -89,6 +90,11 @@ export default function App() {
   const scrollRef = useRef<HTMLDivElement>(null);
   const homeScroll = useRef(0);
   const prevViewKey = useRef<string>("inicio");
+  const [apiOnline, setApiOnline] = useState(false);
+
+  useEffect(() => {
+    void checkApiHealth().then(setApiOnline);
+  }, []);
 
   useEffect(() => {
     try {
@@ -350,6 +356,7 @@ export default function App() {
                     initialProfile={customProfile}
                     onComplete={(profile) => {
                       setCustomProfile(profile);
+                      void syncCompanyToBackend(profile);
                       setPaid((records) => records.filter((r) => r.businessId !== "custom"));
                       setBusinessId("custom");
                       finishOnboarding("preflux");
@@ -362,8 +369,14 @@ export default function App() {
                     <div className="relative z-20 flex h-14 shrink-0 items-center justify-between border-b border-line bg-white/90 px-4 backdrop-blur">
                       <div className="flex items-center gap-2">
                         <PrefluxBrand iconClassName="size-8" textClassName="text-[18px]" />
-                        <span className="rounded-full border border-line-strong px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-muted">
-                          protótipo
+                        <span
+                          className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide ${
+                            apiOnline
+                              ? "border-ok/40 bg-ok-soft text-ok"
+                              : "border-line-strong text-muted"
+                          }`}
+                        >
+                          {apiOnline ? "MVP · API ativa" : "protótipo"}
                         </span>
                       </div>
                       <div className="flex items-center">

@@ -8,11 +8,20 @@
       content="Ajuda pequenos negócios brasileiros a visualizar o caixa dos próximos 30 ou 60 dias, entender os fatores e comparar medidas para decidir com mais clareza."
     />
     <meta name="robots" content="noindex" />
+    <meta name="theme-color" content="#0F3D3E" />
+    <link rel="manifest" href="./manifest.webmanifest" />
     <link rel="icon" type="image/png" href="/favicon.png" />
     <title>Preflux — previsão de caixa</title>
   </head>
   <body>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
+    <script>
+      if ("serviceWorker" in navigator && /^https?:/.test(window.location.protocol)) {
+        window.addEventListener("load", () => {
+          navigator.serviceWorker.register("./sw.js").catch(() => {});
+        });
+      }
+    </script>
   </body>
 </html>

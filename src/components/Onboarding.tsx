@@ -1,5 +1,7 @@
 import { useMemo, useRef, useState } from "react";
 import { parseCustomCSV } from "../lib/csvParser";
+import { parseCustomOFX, SAMPLE_OFX_STATEMENT } from "../lib/ofxParser";
+import { getBrazilBillTemplates, type TaxRegime } from "../lib/brazilCalendar";
 import { PrefluxIcon, PrefluxWordmark } from "./PrefluxBrand";
 import {
   ArrowLeft,
@@ -68,6 +70,9 @@ export function Onboarding({
   );
   const [sampleFileLoaded, setSampleFileLoaded] = useState<string | null>(null);
   const [csvError, setCsvError] = useState<string | null>(null);
+  const [taxRegime, setTaxRegime] = useState<TaxRegime>(
+    initialProfile?.taxRegime ?? "Simples Nacional",
+  );
 
   const applyCsvText = (text: string, fileName: string) => {
     setCsvError(null);
@@ -94,6 +99,40 @@ export function Onboarding({
       setMonthlySalesText(formatBRL(res.estimatedMonthlySales).replace("R$ ", ""));
     }
   };
+
+  const applyOfxText = (text: string, fileName: string) => {
+    setCsvError(null);
+    const res = parseCustomOFX(text, fileName);
+    if (!res.success) {
+      setCsvError(res.error || "Erro ao processar o extrato .OFX.");
+      return;
+    }
+    const dedupNote =
+      res.acquirerSettlementCount > 0
+        ? ` · ${res.acquirerSettlementCount} liquidações de maquininha/app conciliadas sem dupla contagem`
+        : "";
+    setSampleFileLoaded(
+      `Extrato ${fileName} (Banco ${res.bankId} · ${res.validRows} lançamentos · ${res.bills.length} compromissos${dedupNote})`,
+    );
+    if (res.ledgerBalance !== null) {
+      setInitialBalanceText(formatBRL(res.ledgerBalance).replace("R$ ", ""));
+    }
+    if (res.estimatedMonthlySales > 0) {
+      setMonthlySalesText(formatBRL(res.estimatedMonthlySales).replace("R$ ", ""));
+    }
+    if (res.bills.length > 0) {
+      setBills(
+        res.bills.map((b) => ({
+          id: b.id,
+          label: b.label,
+          amount: formatBRL(b.amount).replace("R$ ", ""),
+          day: b.day,
+        })),
+      );
+      setSkipBills(false);
+    }
+  };
+
   const [name, setName] = useState(initialProfile?.name ?? "");
   const [segment, setSegment] = useState<CustomProfile["segment"]>(initSeg);
   const [tenure, setTenure] = useState<CustomProfile["tenure"]>(
@@ -109,15 +148,24 @@ export function Onboarding({
   const [skipBills, setSkipBills] = useState(false);
   const [nameError, setNameError] = useState(false);
 
-  const profile: CustomProfile = useMemo(
-    () => ({
-      name: name.trim(),
-      segment,
-      tenure,
-      source,
-      initialBalance: parseBRL(initialBalanceText),
-      monthlySales: Math.max(1000, parseBRL(monthlySalesText)),
-      bills: skipBills
+  const applyRegimeTemplate = (regime: TaxRegime) => {
+    setTaxRegime(regime);
+    setSkipBills(false);
+    const sales = Math.max(5000, parseBRL(monthlySalesText));
+    const tpl = getBrazilBillTemplates(regime, sales);
+    setBills(
+      tpl.map((b) => ({
+        id: b.id,
+        label: b.label,
+        amount: formatBRL(b.amount).replace("R$ ", ""),
+        day: b.day,
+      })),
+    );
+  };
+
+  const parsedBills = useMemo(
+    () =>
+      skipBills
         ? []
         : bills
             .map((b) => ({
@@ -127,8 +175,22 @@ export function Onboarding({
               day: b.day,
             }))
             .filter((b) => b.amount > 0),
+    [bills, skipBills],
+  );
+
+  const profile: CustomProfile = useMemo(
+    () => ({
+      name: name.trim(),
+      segment,
+      tenure,
+      taxRegime,
+      source,
+      initialBalance: parseBRL(initialBalanceText),
+      monthlySales: Math.max(1000, parseBRL(monthlySalesText)),
+      coverageMode: parsedBills.length > 0 ? "full_cash" : "sales_only",
+      bills: parsedBills,
     }),
-    [name, segment, tenure, source, initialBalanceText, monthlySalesText, bills, skipBills],
+    [name, segment, tenure, taxRegime, source, initialBalanceText, monthlySalesText, parsedBills],
   );
 
   const handleSegmentChange = (nextSeg: CustomProfile["segment"]) => {
@@ -209,11 +271,14 @@ export function Onboarding({
             sampleFileLoaded={sampleFileLoaded}
             csvError={csvError}
             onLoadCsvText={applyCsvText}
+            onLoadOfxText={applyOfxText}
           />
         )}
         {step === 4 && (
           <KnownBills
             bills={bills}
+            taxRegime={taxRegime}
+            onApplyRegime={applyRegimeTemplate}
             onChange={updateBill}
             onRemove={(id) => setBills((rows) => rows.filter((r) => r.id !== id))}
             onAdd={() => {
@@ -443,12 +508,14 @@ function Sources({
   sampleFileLoaded,
   csvError,
   onLoadCsvText,
+  onLoadOfxText,
 }: {
   source: string;
   onChange: (value: "connect" | "file" | "assist") => void;
   sampleFileLoaded: string | null;
   csvError: string | null;
   onLoadCsvText: (text: string, fileName: string) => void;
+  onLoadOfxText: (text: string, fileName: string) => void;
 }) {
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -459,7 +526,11 @@ function Sources({
     reader.onload = (ev) => {
       const text = ev.target?.result;
       if (typeof text === "string") {
-        onLoadCsvText(text, file.name);
+        if (file.name.toLowerCase().endsWith(".ofx") || /<OFX/i.test(text)) {
+          onLoadOfxText(text, file.name);
+        } else {
+          onLoadCsvText(text, file.name);
+        }
       }
     };
     reader.readAsText(file, "utf-8");
@@ -476,9 +547,9 @@ function Sources({
     {
       id: "file",
       Icon: FileSpreadsheet,
-      title: "Importar planilha (CSV/Excel)",
-      text: "Envie seu histórico de vendas e contas.",
-      tag: "arquivo real ou modelo",
+      title: "Importar Extrato (.OFX) ou Planilha (.CSV)",
+      text: "Compatível com extratos bancários PJ (.OFX) e planilhas de vendas e contas (.CSV).",
+      tag: "extrato .ofx ou planilha .csv real",
     },
     {
       id: "assist",
@@ -526,7 +597,7 @@ function Sources({
                 <input
                   ref={fileInputRef}
                   type="file"
-                  accept=".csv,text/csv,text/plain"
+                  accept=".ofx,.csv,text/csv,text/plain,application/x-ofx"
                   className="hidden"
                   onChange={handleFileChange}
                 />
@@ -536,16 +607,26 @@ function Sources({
                   className="flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-primary px-3 text-xs font-semibold text-white transition hover:bg-primary/90"
                 >
                   <Upload className="size-4" />
-                  Selecionar arquivo .csv do computador
+                  Selecionar arquivo .OFX ou .CSV do computador
                 </button>
-                <button
-                  type="button"
-                  onClick={() => onLoadCsvText(CSV_SAMPLE_TEXT, "caixa_setembro_exemplo.csv")}
-                  className="flex min-h-11 w-full items-center justify-center gap-2 rounded-xl border border-dashed border-primary/40 bg-white px-3 text-xs font-semibold text-primary hover:bg-surface"
-                >
-                  <FileSpreadsheet className="size-4" />
-                  Carregar planilha de exemplo (simulado)
-                </button>
+                <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                  <button
+                    type="button"
+                    onClick={() => onLoadOfxText(SAMPLE_OFX_STATEMENT, "extrato_itau_pj_set.ofx")}
+                    className="flex min-h-11 items-center justify-center gap-1.5 rounded-xl border border-dashed border-primary/40 bg-white px-2.5 text-[11px] font-semibold text-primary hover:bg-surface"
+                  >
+                    <FileSpreadsheet className="size-3.5 shrink-0" />
+                    Testar extrato .OFX (Itaú PJ)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onLoadCsvText(CSV_SAMPLE_TEXT, "caixa_setembro_exemplo.csv")}
+                    className="flex min-h-11 items-center justify-center gap-1.5 rounded-xl border border-dashed border-primary/40 bg-white px-2.5 text-[11px] font-semibold text-primary hover:bg-surface"
+                  >
+                    <FileSpreadsheet className="size-3.5 shrink-0" />
+                    Testar planilha .CSV
+                  </button>
+                </div>
                 {sampleFileLoaded && (
                   <div className="rounded-xl border border-ok/30 bg-ok-soft p-2.5 text-xs font-medium text-ok">
                     ✓ {sampleFileLoaded}
@@ -574,11 +655,15 @@ function Sources({
 
 function KnownBills({
   bills,
+  taxRegime,
+  onApplyRegime,
   onChange,
   onRemove,
   onAdd,
 }: {
   bills: BillRow[];
+  taxRegime: TaxRegime;
+  onApplyRegime: (regime: TaxRegime) => void;
   onChange: (id: string, patch: Partial<BillRow>) => void;
   onRemove: (id: string) => void;
   onAdd: () => void;
@@ -587,11 +672,46 @@ function KnownBills({
   return (
     <div>
       <Header
-        eyebrow="Saídas previstas"
+        eyebrow="Saídas previstas · Calendário FEBRABAN"
         title="Contas que você já sabe"
-        text="Informe valor e dia do vencimento. Elas entram direto na sua previsão."
+        text="Informe valor e vencimento ou preencha em 1 clique com o calendário fiscal brasileiro."
       />
-      <div className="mt-6 space-y-3">
+      <div className="mt-4 rounded-2xl border border-line bg-surface p-3">
+        <p className="text-[11px] font-semibold uppercase tracking-wide text-primary">
+          Templates fiscais brasileiros (1 clique)
+        </p>
+        <div className="mt-2 grid grid-cols-2 gap-2">
+          {(["Simples Nacional", "MEI"] as const).map((reg) => {
+            const active = taxRegime === reg;
+            return (
+              <button
+                key={reg}
+                type="button"
+                onClick={() => onApplyRegime(reg)}
+                className={`min-h-10 rounded-xl border px-2.5 py-1.5 text-left text-xs font-semibold transition ${
+                  active
+                    ? "border-primary bg-white text-primary shadow-sm"
+                    : "border-line bg-white/70 text-ink hover:border-primary/40"
+                }`}
+              >
+                <span className="block">{reg}</span>
+                <span className="text-[10px] font-normal text-muted">
+                  {reg === "Simples Nacional"
+                    ? "Folha 5º d.u., FGTS 07, DAS 20"
+                    : "DAS-MEI 20, Aluguel, Insumos"}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+      {bills.length === 0 && (
+        <div className="mt-3 rounded-2xl border border-warn/40 bg-warn-soft p-3 text-xs leading-relaxed text-warn">
+          <strong>Modo parcial (Somente Vendas):</strong> sem contas fixas informadas, o sistema
+          projeta entradas mas trava conclusões sobre tomada de crédito por segurança.
+        </div>
+      )}
+      <div className="mt-4 space-y-3">
         {bills.map((bill) => (
           <fieldset key={bill.id} className="rounded-2xl border border-line bg-white p-3">
             <legend className="sr-only">{bill.label || "Nova conta"}</legend>

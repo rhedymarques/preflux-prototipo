@@ -1,10 +1,20 @@
 import { useRef, useState, type FormEvent } from "react";
 import { parseCustomCSV } from "../lib/csvParser";
+import { parseCustomOFX, SAMPLE_OFX_STATEMENT } from "../lib/ofxParser";
+import {
+  loadMvpSession,
+  requestOtpCode,
+  saveMvpSession,
+  syncCompanyToBackend,
+  verifyOtpCode,
+  type MvpSession,
+} from "../lib/apiClient";
 import {
   ArrowLeft,
   CheckCircle2,
   ChevronRight,
   Download,
+  KeyRound,
   LogOut,
   Plus,
   RefreshCw,
@@ -47,13 +57,88 @@ export function ProfileScreen({
   const [synced, setSynced] = useState(false);
   const [bankConnected, setBankConnected] = useState(false);
   const [showAddSource, setShowAddSource] = useState(false);
-  const [extraSources, setExtraSources] = useState<{ delivery: boolean; csv: boolean }>({
+  const [extraSources, setExtraSources] = useState<{ delivery: boolean; csv: boolean; ofx: boolean }>({
     delivery: business.templateId === "bar",
     csv: false,
+    ofx: false,
   });
   const [exportedMsg, setExportedMsg] = useState(false);
   const [csvStatusMsg, setCsvStatusMsg] = useState<string | null>(null);
   const csvFileRef = useRef<HTMLInputElement>(null);
+
+  // Autenticação sem senha (OTP via e-mail ou WhatsApp)
+  const [session, setSession] = useState<MvpSession | null>(() => loadMvpSession());
+  const [authContact, setAuthContact] = useState(session?.user.contact ?? "");
+  const [authStep, setAuthStep] = useState<"idle" | "code">("idle");
+  const [otpInput, setOtpInput] = useState("");
+  const [devOtpHint, setDevOtpHint] = useState<string | null>(null);
+  const [authFeedback, setAuthFeedback] = useState<string | null>(null);
+
+  const handleRequestCode = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!authContact.trim()) return;
+    setAuthFeedback(null);
+    const res = await requestOtpCode(authContact.trim(), business.name);
+    if (res.ok) {
+      setAuthStep("code");
+      if (res.devCode) {
+        setDevOtpHint(res.devCode);
+        setOtpInput(res.devCode);
+      }
+      setAuthFeedback(res.message);
+    }
+  };
+
+  const handleVerifyCode = async (e: FormEvent) => {
+    e.preventDefault();
+    const res = await verifyOtpCode(authContact.trim(), otpInput.trim(), business.name);
+    if (res.ok && res.session) {
+      setSession(res.session);
+      setAuthStep("idle");
+      setDevOtpHint(null);
+      setAuthFeedback("Sessão multi-empresa autenticada com sucesso.");
+    } else {
+      setAuthFeedback(res.error || "Código inválido.");
+    }
+  };
+
+  const applyOfxContent = (text: string, fileName: string) => {
+    const res = parseCustomOFX(text, fileName);
+    if (!res.success) {
+      setCsvStatusMsg(`Erro OFX: ${res.error || "arquivo inválido"}`);
+      return;
+    }
+    setExtraSources((s) => ({ ...s, ofx: true }));
+    const dedupMsg =
+      res.acquirerSettlementCount > 0
+        ? ` (${res.acquirerSettlementCount} liquidações de maquininha conciliadas sem dupla contagem)`
+        : "";
+    setCsvStatusMsg(
+      `Extrato ${fileName} (Banco ${res.bankId}) importado: ${res.validRows} lançamentos${dedupMsg}.`,
+    );
+    const currentBills = customProfile?.bills ?? [];
+    const merged = res.bills.length > 0 ? res.bills : currentBills;
+    const nextProfile: CustomProfile = {
+      name: business.name,
+      segment: initialSeg,
+      tenure:
+        customProfile?.tenure ??
+        (business.lowHistory ? "Menos de 6 meses" : "De 6 meses a 2 anos"),
+      initialBalance:
+        res.ledgerBalance !== null
+          ? res.ledgerBalance
+          : (customProfile?.initialBalance ?? data.currentBalance),
+      monthlySales:
+        res.estimatedMonthlySales > 0
+          ? res.estimatedMonthlySales
+          : (customProfile?.monthlySales ?? business.simulation.monthlySales),
+      encumberedReceivablesPct: customProfile?.encumberedReceivablesPct ?? 0,
+      bills: merged,
+    };
+    onUpdateProfile(nextProfile);
+    void syncCompanyToBackend(nextProfile);
+    window.setTimeout(() => setCsvStatusMsg(null), 7000);
+  };
 
   const handleCsvUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -62,6 +147,10 @@ export function ProfileScreen({
     reader.onload = (ev) => {
       const text = ev.target?.result;
       if (typeof text !== "string") return;
+      if (file.name.toLowerCase().endsWith(".ofx") || /<OFX/i.test(text)) {
+        applyOfxContent(text, file.name);
+        return;
+      }
       const res = parseCustomCSV(text, file.name);
       if (!res.success) {
         setCsvStatusMsg(`Erro: ${res.error || "planilha inválida"}`);
@@ -71,14 +160,17 @@ export function ProfileScreen({
       setCsvStatusMsg(`${file.name} importado: ${res.bills.length} contas identificadas.`);
       const currentBills = customProfile?.bills ?? [];
       const merged = [...currentBills, ...res.bills].slice(0, 10);
-      onUpdateProfile({
+      const nextProfile: CustomProfile = {
         name: business.name,
         segment: initialSeg,
         tenure: customProfile?.tenure ?? (business.lowHistory ? "Menos de 6 meses" : "De 6 meses a 2 anos"),
         initialBalance: customProfile?.initialBalance ?? data.currentBalance,
         monthlySales: res.estimatedMonthlySales > 0 ? res.estimatedMonthlySales : (customProfile?.monthlySales ?? business.simulation.monthlySales),
+        encumberedReceivablesPct: customProfile?.encumberedReceivablesPct ?? 0,
         bills: merged,
-      });
+      };
+      onUpdateProfile(nextProfile);
+      void syncCompanyToBackend(nextProfile);
       window.setTimeout(() => setCsvStatusMsg(null), 6000);
     };
     reader.readAsText(file, "utf-8");
@@ -95,13 +187,17 @@ export function ProfileScreen({
   const [editSegment, setEditSegment] = useState<CustomSegment>(initialSeg);
   const [editBalance, setEditBalance] = useState(String(Math.round(data.currentBalance)));
   const [editSales, setEditSales] = useState(String(Math.round(business.simulation.monthlySales)));
+  const [editEncumbered, setEditEncumbered] = useState(
+    String(customProfile?.encumberedReceivablesPct ?? 0),
+  );
 
   const handleSaveEdit = (event: FormEvent) => {
     event.preventDefault();
     const defaults = segmentDefaults(editSegment);
     const parsedBal = parseBRL(editBalance);
     const parsedSales = parseBRL(editSales);
-    onUpdateProfile({
+    const parsedEnc = Math.min(90, Math.max(0, Number(editEncumbered) || 0));
+    const nextProfile: CustomProfile = {
       name: editName.trim() || business.name,
       segment: editSegment,
       tenure:
@@ -109,8 +205,11 @@ export function ProfileScreen({
         (business.lowHistory ? "Menos de 6 meses" : "De 6 meses a 2 anos"),
       initialBalance: Number.isFinite(parsedBal) ? parsedBal : defaults.initialBalance,
       monthlySales: parsedSales > 0 ? parsedSales : defaults.monthlySales,
+      encumberedReceivablesPct: parsedEnc,
       bills: customProfile?.bills ?? [],
-    });
+    };
+    onUpdateProfile(nextProfile);
+    void syncCompanyToBackend(nextProfile);
     setEditing(false);
   };
 
@@ -141,9 +240,84 @@ export function ProfileScreen({
         <ArrowLeft className="size-4" aria-hidden /> Voltar
       </button>
       <header>
-        <Eyebrow>Conta</Eyebrow>
+        <Eyebrow>Conta · MVP Multi-Empresa</Eyebrow>
         <h1 className="mt-1 text-[27px] font-bold tracking-tight text-ink">Perfil e conexões</h1>
       </header>
+
+      <Card labelledBy="auth-profile">
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <Eyebrow>Acesso sem senha (OTP)</Eyebrow>
+            <SectionTitle id="auth-profile">
+              {session ? `Conectado: ${session.user.contact}` : "Entrar com e-mail ou WhatsApp"}
+            </SectionTitle>
+            <p className="mt-1 text-xs leading-relaxed text-muted">
+              {session
+                ? "Seus dados ficam isolados por empresa (Row Level Security)."
+                : "Receba um código de 6 dígitos para sincronizar seu negócio com a API do MVP."}
+            </p>
+          </div>
+          <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-surface-2 text-primary">
+            <KeyRound className="size-5" aria-hidden />
+          </span>
+        </div>
+        {session ? (
+          <div className="mt-3 flex items-center justify-between rounded-xl bg-ok-soft px-3 py-2 text-xs">
+            <span className="font-semibold text-ok">✓ Sessão ativa</span>
+            <button
+              type="button"
+              onClick={() => {
+                saveMvpSession(null);
+                setSession(null);
+                setAuthFeedback("Sessão encerrada.");
+              }}
+              className="font-semibold text-ink underline"
+            >
+              Sair da conta
+            </button>
+          </div>
+        ) : authStep === "idle" ? (
+          <form onSubmit={handleRequestCode} className="mt-3 flex gap-2">
+            <input
+              value={authContact}
+              onChange={(e) => setAuthContact(e.target.value)}
+              placeholder="seu@email.com.br ou (16) 99999-0000"
+              className="h-11 min-w-0 flex-1 rounded-xl border border-line bg-white px-3 text-xs font-medium text-ink outline-none focus:border-primary"
+            />
+            <button
+              type="submit"
+              className="h-11 shrink-0 rounded-xl bg-primary px-3.5 text-xs font-semibold text-white"
+            >
+              Receber código
+            </button>
+          </form>
+        ) : (
+          <form onSubmit={handleVerifyCode} className="mt-3 space-y-2">
+            {devOtpHint && (
+              <p className="rounded-xl border border-primary/30 bg-surface-2 px-3 py-2 text-xs font-semibold text-primary">
+                Código gerado (modo local): <span className="tabular-nums underline">{devOtpHint}</span>
+              </p>
+            )}
+            <div className="flex gap-2">
+              <input
+                value={otpInput}
+                onChange={(e) => setOtpInput(e.target.value)}
+                placeholder="Código de 6 dígitos"
+                className="h-11 min-w-0 flex-1 rounded-xl border border-line bg-white px-3 text-sm font-bold tracking-widest tabular-nums text-ink outline-none focus:border-primary"
+              />
+              <button
+                type="submit"
+                className="h-11 shrink-0 rounded-xl bg-primary px-4 text-xs font-semibold text-white"
+              >
+                Validar
+              </button>
+            </div>
+          </form>
+        )}
+        {authFeedback && (
+          <p className="mt-2 text-xs font-medium text-primary">{authFeedback}</p>
+        )}
+      </Card>
 
       <Card labelledBy="negocio-profile">
         <div className="flex items-start justify-between gap-3">
@@ -155,6 +329,11 @@ export function ProfileScreen({
               Saldo hoje: <span className="font-semibold text-ink">{formatBRL(data.currentBalance)}</span> · Vendas/mês:{" "}
               <span className="font-semibold text-ink">{formatBRL(business.simulation.monthlySales)}</span>
             </p>
+            {(customProfile?.encumberedReceivablesPct ?? 0) > 0 && (
+              <p className="mt-1 text-[11px] font-semibold text-warn">
+                Agenda gravada/antecipada: {customProfile?.encumberedReceivablesPct}% dos recebíveis
+              </p>
+            )}
           </div>
           <button
             type="button"
@@ -162,6 +341,7 @@ export function ProfileScreen({
               setEditName(business.name);
               setEditBalance(String(Math.round(data.currentBalance)));
               setEditSales(String(Math.round(business.simulation.monthlySales)));
+              setEditEncumbered(String(customProfile?.encumberedReceivablesPct ?? 0));
               setEditing((v) => !v);
             }}
             className="min-h-11 rounded-full px-3 text-sm font-semibold text-primary hover:bg-surface-2"
@@ -213,6 +393,17 @@ export function ProfileScreen({
                 />
               </label>
             </div>
+            <label className="block text-xs font-semibold text-ink">
+              Agenda de cartão já antecipada / gravada (%)
+              <input
+                type="number"
+                min={0}
+                max={90}
+                value={editEncumbered}
+                onChange={(e) => setEditEncumbered(e.target.value)}
+                className="mt-1 h-11 w-full rounded-xl border border-line bg-white px-3 text-sm font-semibold tabular-nums text-ink outline-none focus:border-primary"
+              />
+            </label>
             <button
               type="submit"
               className="h-11 w-full rounded-full bg-primary text-xs font-semibold text-white"
@@ -294,6 +485,29 @@ export function ProfileScreen({
           </div>
         )}
 
+        {extraSources.ofx && (
+          <div className="mt-2 flex items-center justify-between gap-3 rounded-2xl bg-surface p-3">
+            <div className="flex items-center gap-3">
+              <span className="grid size-10 place-items-center rounded-xl bg-ok-soft text-ok">
+                <CheckCircle2 className="size-5" aria-hidden />
+              </span>
+              <div>
+                <p className="text-sm font-semibold text-ink">Extrato Bancário PJ (.OFX)</p>
+                <p className="text-xs font-medium text-ok">
+                  Importado · conciliação anti-dupla-contagem ativa
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setExtraSources((s) => ({ ...s, ofx: false }))}
+              className="min-h-9 rounded-full px-2.5 text-xs font-semibold text-muted hover:text-risk"
+            >
+              Remover
+            </button>
+          </div>
+        )}
+
         {extraSources.csv && (
           <div className="mt-2 flex items-center justify-between gap-3 rounded-2xl bg-surface p-3">
             <div className="flex items-center gap-3">
@@ -302,7 +516,7 @@ export function ProfileScreen({
               </span>
               <div>
                 <p className="text-sm font-semibold text-ink">Planilha CSV de compromissos</p>
-                <p className="text-xs font-medium text-ok">Importada · simulado</p>
+                <p className="text-xs font-medium text-ok">Importada · ativa na previsão</p>
               </div>
             </div>
             <button
@@ -321,19 +535,49 @@ export function ProfileScreen({
           </div>
         )}
 
+        <input
+          ref={csvFileRef}
+          type="file"
+          accept=".ofx,.csv,text/csv,text/plain,application/x-ofx"
+          className="hidden"
+          onChange={handleCsvUpload}
+        />
+
         <button
           type="button"
           onClick={() => setShowAddSource((v) => !v)}
           className="mt-3 flex h-11 w-full items-center justify-center gap-1.5 rounded-full border border-primary/30 text-sm font-semibold text-primary hover:bg-surface-2"
         >
           <Plus className="size-4" aria-hidden />
-          {showAddSource ? "Fechar opções de fonte" : "Adicionar fonte"}
+          {showAddSource ? "Fechar opções de fonte" : "Adicionar fonte (.OFX / .CSV / Delivery)"}
         </button>
 
         {showAddSource && (
           <div className="mt-2.5 space-y-2 rounded-2xl border border-line bg-surface p-3">
-            <p className="text-xs font-semibold text-ink">Conectar nova fonte (simulação):</p>
+            <p className="text-xs font-semibold text-ink">Importar ou conectar nova fonte:</p>
             <div className="grid grid-cols-1 gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  csvFileRef.current?.click();
+                  setShowAddSource(false);
+                }}
+                className="flex min-h-11 w-full items-center justify-between rounded-xl border border-line bg-white px-3 py-2 text-left text-xs font-semibold text-ink hover:border-primary"
+              >
+                <span>Extrato Bancário (.OFX) ou Planilha (.CSV)</span>
+                <span className="text-primary">Selecionar arquivo</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  applyOfxContent(SAMPLE_OFX_STATEMENT, "extrato_itau_pj_set.ofx");
+                  setShowAddSource(false);
+                }}
+                className="flex min-h-11 w-full items-center justify-between rounded-xl border border-dashed border-primary/40 bg-white px-3 py-2 text-left text-xs font-semibold text-primary hover:bg-surface-2"
+              >
+                <span>Testar Extrato .OFX de exemplo (Itaú PJ)</span>
+                <span>Importar 1 clique</span>
+              </button>
               {!extraSources.delivery && (
                 <button
                   type="button"
@@ -346,33 +590,6 @@ export function ProfileScreen({
                   <span>App de Delivery (iFood / 99Food)</span>
                   <span className="text-primary">Conectar</span>
                 </button>
-              )}
-              {!extraSources.csv && (
-                <div>
-                  <input
-                    ref={csvFileRef}
-                    type="file"
-                    accept=".csv,text/csv,text/plain"
-                    className="hidden"
-                    onChange={handleCsvUpload}
-                  />
-                  <button
-                    type="button"
-                    onClick={() => {
-                      csvFileRef.current?.click();
-                      setShowAddSource(false);
-                    }}
-                    className="flex min-h-11 w-full items-center justify-between rounded-xl border border-line bg-white px-3 py-2 text-left text-xs font-semibold text-ink hover:border-primary"
-                  >
-                    <span>Planilha CSV de contas a pagar</span>
-                    <span className="text-primary">Selecionar arquivo</span>
-                  </button>
-                </div>
-              )}
-              {extraSources.delivery && extraSources.csv && (
-                <p className="text-xs text-muted">
-                  Todas as fontes simuladas disponíveis já estão conectadas.
-                </p>
               )}
             </div>
           </div>

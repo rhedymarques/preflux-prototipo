@@ -1,16 +1,20 @@
 import { useMemo, useState, type ReactNode } from "react";
 import {
   ArrowLeft,
+  Check,
   CircleCheck,
+  Copy,
   LineChart,
   Megaphone,
   RefreshCw,
+  Sparkles,
   Square,
   SquareCheck,
   Tag,
   TriangleAlert,
 } from "lucide-react";
 import { getOptionContent, optionDelta, type Business, type OptionId } from "../data/mockData";
+import { loadLocalOutcomes, recordActionOutcome } from "../lib/apiClient";
 import { formatBRL, formatShortDate, formatSignedBRL } from "../lib/format";
 import { summarize } from "../lib/forecast";
 import { CompareChart } from "./CompareChart";
@@ -67,6 +71,10 @@ export function OptionDetail({
   const option = business.options.find((o) => o.id === optionId)!;
   const content = getOptionContent(optionId, business);
   const [checked, setChecked] = useState<Record<number, boolean>>({});
+  const [copiedScript, setCopiedScript] = useState(false);
+  const [committedOutcome, setCommittedOutcome] = useState(() =>
+    loadLocalOutcomes().some((r) => r.optionId === optionId && r.segment === business.segment),
+  );
 
   const chart = useMemo(() => {
     const f = business.forecast.slice(0, horizon);
@@ -87,6 +95,48 @@ export function OptionDetail({
   // Cálculo do dimensionamento da antecipação parcial quando aplicável
   const grossToAdvance = option.effect > 0 ? Math.round(option.effect / 0.98) : 0;
   const advanceFee = Math.max(0, grossToAdvance - option.effect);
+
+  const tightDateStr = formatShortDate(chart.dates[chart.minIdx]);
+  const whatsappScript = useMemo(() => {
+    if (optionId === "fornecedor") {
+      return `Olá, equipe de ${business.supplierLabel}! Tudo bem? Aqui é do ${business.name}. Estamos alinhando nossa agenda de liquidação de cartões deste mês e gostaríamos de solicitar a prorrogação/divisão do vencimento próximo a ${tightDateStr} em 2 parcelas para casar com o repasse da nossa maquininha. Podemos confirmar essa condição?`;
+    }
+    if (optionId === "pixParcelas") {
+      return `⚡ Condição especial no ${business.name}: fechando seu pedido via Pix esta semana, você garante 5% de desconto imediato! Aproveite até ${tightDateStr}.`;
+    }
+    if (optionId === "promocao" && !promoBlocked) {
+      return `🔥 Semana de Giro Rápido no ${business.name}: selecionamos itens em pronta-entrega (${business.promotion.title}) com condição especial no Pix ou Débito.`;
+    }
+    return null;
+  }, [optionId, business, tightDateStr, promoBlocked]);
+
+  const handleCopyWhatsapp = () => {
+    if (!whatsappScript) return;
+    if (typeof navigator !== "undefined" && navigator.clipboard) {
+      void navigator.clipboard.writeText(whatsappScript);
+    }
+    setCopiedScript(true);
+    window.setTimeout(() => setCopiedScript(false), 3500);
+  };
+
+  const handleCommitOutcome = async () => {
+    const diagnosisCause =
+      business.templateId === "mercado"
+        ? "margem"
+        : business.lowHistory
+          ? "historico"
+          : minBefore < 0
+            ? "timing"
+            : "saudavel";
+    await recordActionOutcome({
+      optionId,
+      segment: business.segment,
+      diagnosisCause,
+      minBalanceBefore: minBefore,
+      estimatedEffect: option.effect,
+    });
+    setCommittedOutcome(true);
+  };
 
   return (
     <div className="space-y-4 px-4 pb-8 pt-3">
@@ -348,6 +398,66 @@ export function OptionDetail({
           })}
         </ul>
       </Block>
+
+      {whatsappScript && (
+        <Card labelledBy="copilot-script-title" className="border-primary/25 bg-surface-2/60">
+          <p className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.12em] text-primary">
+            <Sparkles aria-hidden className="size-3.5" />
+            Copiloto IA · Texto pronto para agir
+          </p>
+          <h2 id="copilot-script-title" className="mt-1 text-[16px] font-semibold text-ink">
+            Mensagem pronta para enviar no WhatsApp
+          </h2>
+          <p className="mt-2 rounded-2xl border border-line bg-white p-3 text-xs leading-relaxed text-ink">
+            “{whatsappScript}”
+          </p>
+          <button
+            type="button"
+            onClick={handleCopyWhatsapp}
+            className="mt-2.5 flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-primary px-3 text-xs font-semibold text-white transition hover:bg-primary/90"
+          >
+            {copiedScript ? (
+              <>
+                <Check aria-hidden className="size-4" /> Texto copiado para a área de transferência
+              </>
+            ) : (
+              <>
+                <Copy aria-hidden className="size-4" /> Copiar texto para WhatsApp
+              </>
+            )}
+          </button>
+        </Card>
+      )}
+
+      {option.effect > 0 && !promoBlocked && (
+        <Card labelledBy="flywheel-title">
+          <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-primary">
+            Ciclo de Aprendizado · Data Flywheel
+          </p>
+          <h2 id="flywheel-title" className="mt-1 text-[15px] font-semibold text-ink">
+            Vai colocar esta medida em prática?
+          </h2>
+          <p className="mt-1 text-xs leading-relaxed text-muted">
+            Ao registrar sua decisão, o Preflux acompanha a evolução do saldo em D+15 (de forma
+            anonimizada) para calibrar as recomendações do seu segmento.
+          </p>
+          <button
+            type="button"
+            onClick={() => void handleCommitOutcome()}
+            disabled={committedOutcome}
+            className={`mt-3 flex min-h-11 w-full items-center justify-center gap-2 rounded-xl px-3 text-xs font-semibold transition ${
+              committedOutcome
+                ? "bg-ok-soft text-ok"
+                : "border border-primary/35 bg-surface-2 text-primary hover:bg-surface-3"
+            }`}
+          >
+            <Check aria-hidden className="size-4" />
+            {committedOutcome
+              ? "Decisão registrada no histórico do negócio"
+              : "Vou aplicar esta medida (registrar decisão)"}
+          </button>
+        </Card>
+      )}
 
       <button
         type="button"

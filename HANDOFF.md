@@ -84,13 +84,25 @@
 4. **Expansão da Suíte de Testes Automatizados (`tests/engine.test.ts`)**:
    - Adicionados testes para o parser client-side de CSV (delimitadores, valores monetários e contas a pagar) e para a aditividade exata do plano combinado de medidas, totalizando **9 testes unitários automatizados** com 100% de aprovação.
 
+### 3.4. Implementação Real do MVP (Fases 1 e 2 + Camada de IA / Data Flywheel)
+1. **Backend Multi-Tenant em FastAPI (`backend/`)**:
+   - [`backend/app.py`](backend/app.py): Servidor REST FastAPI com autenticação sem senha (OTP de 6 dígitos via `/api/auth/request-code` e `/api/auth/verify-code`), gestão multi-empresa (`/api/company`), importação `.OFX` (`/api/import/ofx`) e `.CSV` (`/api/import/csv`), lançamentos do caixa (`/api/ledger/entries` e `/api/ledger/paid`) e captura de decisões para o *Data Flywheel* (`/api/outcomes`).
+   - [`backend/db.py`](backend/db.py) & [`backend/schema_postgres_supabase.sql`](backend/schema_postgres_supabase.sql): Banco SQLite local automático com isolamento estrito por `company_id`/`owner_user_id` + script DDL completo para PostgreSQL 16 com políticas **Row Level Security (RLS)** prontas para o Supabase.
+   - [`backend/calendar_br.py`](backend/calendar_br.py) & [`src/lib/brazilCalendar.ts`](src/lib/brazilCalendar.ts): Calendário Bancário FEBRABAN (feriados nacionais fixos e móveis 2025–2027, deslocamento para o próximo dia útil bancário e cálculo do 5º dia útil) + Templates Fiscais Brasileiros de 1 clique (**Simples Nacional** e **MEI**).
+   - [`backend/parsers.py`](backend/parsers.py) & [`src/lib/ofxParser.ts`](src/lib/ofxParser.ts): Parser Universal de extratos `.OFX` (lê `<LEDGERBAL><BALAMT>` e `<STMTTRN>`, higieniza CPFs/CNPJs conforme LGPD Zero-PII e detecta liquidações de maquininhas `CIELO`, `REDE`, `STONE`, `IFOOD` para evitar dupla contagem).
+   - [`backend/engine.py`](backend/engine.py): Motor preditivo de 60 dias com *Cold-Start* em 3 estágios, trava de segurança do modo *"Somente Vendas"* vs. *"Caixa Completo"*, e orquestrador híbrido de recomendações.
+2. **PWA, Copiloto IA de WhatsApp e *Data Flywheel* no Frontend**:
+   - Configuração PWA ([`public/manifest.webmanifest`](public/manifest.webmanifest), [`public/sw.js`](public/sw.js) e registro no [`index.html`](index.html)).
+   - Em [`src/components/OptionDetail.tsx`](src/components/OptionDetail.tsx): geração de mensagens prontas para WhatsApp (renegociação com fornecedor ou campanha Pix) com cópia em 1 clique + botão de registro de decisão no *Data Flywheel* (`action_outcomes`).
+   - Em [`src/components/ProfileScreen.tsx`](src/components/ProfileScreen.tsx): login sem senha por código de 6 dígitos, importação `.OFX`/`.CSV` e configuração de percentual de agenda de cartão já antecipada/gravada.
+
 ---
 
 ## 4. Como Visualizar e Verificar o Projeto
 
 ### 4.1. Como Visualizar o Aplicativo
-1. **Arquivo único offline (recomendado)**: basta abrir [`preflux_app.html`](preflux_app.html) em qualquer navegador moderno com duplo clique. Ele contém CSS, JS e favicon embutidos e não depende de nenhum servidor ou conexão de rede.
-2. **Servidor local**: no computador do desenvolvedor, execute `pnpm install` e `pnpm dev`. O Vite disponibilizará `http://localhost:5173`.
+1. **Arquivo único offline (recomendado para demonstração rápida)**: basta abrir [`preflux_app.html`](preflux_app.html) em qualquer navegador moderno com duplo clique.
+2. **MVP Completo (Frontend + Backend FastAPI)**: execute `pnpm dev:api` (inicia a API FastAPI na porta `8000`) e `pnpm dev` (inicia o Vite).
 3. **GitHub Pages (web pública)**: acesse **Settings → Pages → Source: GitHub Actions** e acione o workflow `.github/workflows/deploy-pages.yml` na aba **Actions**.
 
 ### 4.2. Suíte de Verificação Automatizada
@@ -98,24 +110,22 @@ Todos os comandos abaixo devem passar com código de saída `0`:
 
 ```bash
 pnpm typecheck      # Verifica tipos TypeScript (tsc --noEmit)
-pnpm test           # Executa os 9 testes automatizados em tests/engine.test.ts (npx --yes esbuild + node --test)
+pnpm test           # Executa os 11 testes automatizados do frontend/motor (tests/engine.test.ts)
+pnpm test:api       # Executa os 6 testes automatizados do backend FastAPI (backend/tests/test_mvp_backend.py)
 pnpm build          # Compila o bundle de produção em dist/ via Vite 8 (base: './')
 pnpm build:single   # Executa vite build + scripts/build-single.mjs gerando preflux_app.html
 ```
 
-O repositório também inclui [`.github/workflows/ci.yml`](.github/workflows/ci.yml) para rodar typecheck, testes e build automaticamente a cada push ou PR no GitHub Actions.
-
 ---
 
-## 5. O Que Continua Pendente / Backlog Sugerido para o Próximo Agente
+## 5. O Que Continua Pendente / Próximos Passos (Fases 3 a 5 do `PLANO_MVP.md`)
 
-O escopo central do aplicativo, polimento do Prompt 4, motor financeiro, testes e as 3 oportunidades técnicas anteriores foram **100% implementados e verificados**. Caso a equipe queira continuar refinando para etapas futuras além do protótipo:
+1. **Plugar Credenciais de Produção (Supabase + API de IA Externa)**:
+   - Executar [`backend/schema_postgres_supabase.sql`](backend/schema_postgres_supabase.sql) no projeto Supabase e configurar `GEMINI_API_KEY` ou `OPENAI_API_KEY` no servidor para ativar a geração via LLM externo sobre as travas determinísticas.
+2. **Alertas Ativos via WhatsApp e Exportação Executiva em PDF (Fase 4)**:
+   - Conectar o job matinal de alertas à Evolution API / WhatsApp Cloud API e adicionar exportação de 1 página em PDF.
+3. **Piloto Assistido em São Carlos (Fase 5)**:
+   - Realizar o onboarding de 10 a 15 pequenos comércios reais próximos à UFSCar usando a importação `.OFX` e `.CSV`.
 
-1. **Deploy em Produção (GitHub Pages / Vercel)**:
-   - Acionar o workflow manual `.github/workflows/deploy-pages.yml` caso a visibilidade do repositório seja alterada ou haja plano pago do GitHub.
-2. **Exportação de Relatório Executivo em PDF**:
-   - Gerar um resumo executivo formatado para impressão/PDF do diagnóstico e do plano combinado escolhido para apresentar a contadores ou gerentes de banco.
-3. **Execução do Plano de MVP Público ([`PLANO_MVP.md`](PLANO_MVP.md) — Versão 2.1)**:
-   - O repositório agora conta com o documento estratégico e técnico completo ([`PLANO_MVP.md`](PLANO_MVP.md)) detalhando a transição para o SaaS público (arquitetura FastAPI + PostgreSQL/Supabase com RLS, ingestão `.ofx`/`.csv` e calendário FEBRABAN, *Cold-Start* em 3 estágios e **Arquitetura Híbrida de IA com *Data Flywheel*** evoluindo de API externa para IA própria interna).
 
 

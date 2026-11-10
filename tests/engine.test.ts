@@ -240,4 +240,45 @@ test("Plano combinado de múltiplas medidas soma deltas e melhora o saldo no dia
   assert.ok(combinedAtMin > points[minIdx].central);
 });
 
+test("Parser client-side de .OFX lê LEDGERBAL, concilia liquidações de maquininha e higieniza CPFs (LGPD)", async () => {
+  const { parseCustomOFX, SAMPLE_OFX_STATEMENT, sanitizeLgpdDescription } = await import(
+    "../src/lib/ofxParser.ts"
+  );
+
+  assert.equal(
+    sanitizeLgpdDescription("PIX RECEBIDO CPF 123.456.789-00"),
+    "PIX RECEBIDO CPF [DOC-OCULTO]",
+  );
+
+  const res = parseCustomOFX(SAMPLE_OFX_STATEMENT, "itau_setembro.ofx");
+  assert.equal(res.success, true);
+  assert.equal(res.bankId, "0341");
+  assert.equal(res.ledgerBalance, 5480);
+  assert.equal(res.validRows, 7);
+  assert.equal(res.acquirerSettlementCount, 2); // Cielo + iFood
+  assert.equal(res.coverageMode, "full_cash");
+  assert.ok(res.bills.length >= 3);
+});
+
+test("Calendário Bancário FEBRABAN desloca feriados/fins de semana e gera templates MEI e Simples Nacional", async () => {
+  const {
+    isBusinessDayISO,
+    nextBusinessDayISO,
+    fifthBusinessDayOfMonth,
+    getBrazilBillTemplates,
+  } = await import("../src/lib/brazilCalendar.ts");
+
+  // 07/09/2026 (Independência) não é dia útil; 05/09 (sábado) avança para terça 08/09
+  assert.equal(isBusinessDayISO("2026-09-07"), false);
+  assert.equal(nextBusinessDayISO("2026-09-05"), "2026-09-08");
+  assert.equal(fifthBusinessDayOfMonth(2026, 9), 8);
+
+  const simples = getBrazilBillTemplates("Simples Nacional", 60000);
+  const mei = getBrazilBillTemplates("MEI", 12000);
+  assert.equal(simples.length, 6);
+  assert.equal(mei.length, 4);
+  assert.ok(simples.some((b) => b.label.includes("5º dia útil")));
+});
+
+
 

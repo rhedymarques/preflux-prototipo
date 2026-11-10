@@ -35,9 +35,13 @@ export interface CustomProfile {
   name: string;
   segment: (typeof SEGMENTS)[number];
   tenure: (typeof TENURES)[number];
+  taxRegime?: "MEI" | "Simples Nacional";
   initialBalance?: number;
   monthlySales?: number;
   source?: "connect" | "file" | "assist";
+  encumberedReceivablesPct?: number;
+  historyDays?: number;
+  coverageMode?: "sales_only" | "full_cash";
   bills: CustomBill[];
 }
 
@@ -83,6 +87,10 @@ export function buildCustomBusiness(profile: CustomProfile): {
       ? profile.monthlySales
       : template.simulation.monthlySales;
   const salesScale = monthly / template.simulation.monthlySales;
+  const encumberedFactor =
+    profile.encumberedReceivablesPct && profile.encumberedReceivablesPct > 0
+      ? 1 - Math.min(0.9, profile.encumberedReceivablesPct / 100) * 0.5
+      : 1;
   const startBalance =
     profile.initialBalance !== undefined && Number.isFinite(profile.initialBalance)
       ? profile.initialBalance
@@ -91,7 +99,7 @@ export function buildCustomBusiness(profile: CustomProfile): {
   const params = {
     ...baseCfg,
     start: startBalance,
-    dailySales: Math.round(baseCfg.dailySales * salesScale),
+    dailySales: Math.round(baseCfg.dailySales * salesScale * encumberedFactor),
     dailyCost: Math.round(baseCfg.dailyCost * salesScale),
     sigma: Math.round(baseCfg.sigma * salesScale * sigmaByTenure[profile.tenure]),
     noise: Math.round(baseCfg.noise * salesScale),

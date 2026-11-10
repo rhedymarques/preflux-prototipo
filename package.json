@@ -6,11 +6,13 @@
   "packageManager": "pnpm@10.5.2",
   "scripts": {
     "dev": "vite",
+    "dev:api": "python3 -m uvicorn backend.app:app --reload --port 8000",
     "build": "vite build",
     "build:single": "vite build && node scripts/build-single.mjs",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
     "test": "npx --yes esbuild tests/engine.test.ts --bundle --platform=node --format=esm --outfile=/tmp/engine.test.mjs && node --test /tmp/engine.test.mjs",
+    "test:api": "python3 -m unittest discover -s backend/tests -p 'test_*.py' -v",
     "format": "oxfmt"
   },
   "dependencies": {

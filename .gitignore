@@ -9,3 +9,9 @@ vite.config.*.timestamp-*
 *-debug.log*
 logs/
 *.log
+__pycache__/
+*.py[cod]
+*.db
+*.sqlite3
+.venv/
+
