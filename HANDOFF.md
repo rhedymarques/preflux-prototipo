@@ -78,7 +78,7 @@
    - O gráfico projeta a soma aditiva dos deltas de cada medida sobre a linha central e a faixa de incerteza, acompanhado por um painel explicativo do plano combinado exibindo o impacto antes vs. depois no menor saldo e aviso comemorativo caso o caixa evite saldo negativo.
 3. **Explicabilidade Metodológica e Ponte Analítica (`PrefluxHome.tsx`)**:
    - Acordeão `"Como calculamos esta demonstração"` expandido com explicabilidade técnica:
-     - Métricas do modelo `RandomForestRegressor` treinado em `rhedymarques/antecipa-inovathon` (MAE de R$ 136,54 vs. R$ 685,32 do baseline — redução de 80,1% no holdout de 60 dias).
+     - Métricas do modelo `RandomForestRegressor` treinado em `rhedymarques/antecipa-inovathon` (no holdout de 60 dias: Mercado Bom Preço MAE R$ 464,85 vs. R$ 1.057,75 [-56,1%], Bar do Léo MAE R$ 558,96 vs. R$ 805,95 [-30,6%] e Linha & Cor MAE R$ 823,40 vs. R$ 1.165,79 [-29,4%], além de floresta setorial de 18 negócios para o Café Primeiro Passo).
      - Geração da faixa de 95% via 2.000 trajetórias estocásticas de Monte Carlo heterocedásticas.
      - Fundamentação da inteligência de causa-raiz (*Descasamento de prazo* vs. *Pressão de margem*) e dimensionamento responsável da antecipação parcial.
 4. **Expansão da Suíte de Testes Automatizados (`tests/engine.test.ts`)**:

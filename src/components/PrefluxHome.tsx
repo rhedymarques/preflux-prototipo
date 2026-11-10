@@ -624,11 +624,14 @@ function MethodAccordion() {
               1. Previsão estatística e Machine Learning (Random Forest)
             </p>
             <p className="mt-1">
-              O motor preditivo foi treinado com algoritmo Random Forest Regressor (validado no
-              repositório de Ciência de Dados <code>rhedymarques/antecipa-inovathon</code>),
-              considerando defasagens temporais (lags), dia da semana e dias úteis. Em validação por
-              holdout temporal de 60 dias, o modelo alcançou MAE de R$ 136,54 frente a R$ 685,32 do
-              baseline ingênuo (redução de erro de 80,1%).
+              O motor preditivo utiliza <code>RandomForestRegressor</code> (100 árvores, validado no
+              repositório analítico <code>rhedymarques/antecipa-inovathon</code>) com variáveis de
+              calendário, defasagens e médias móveis. No holdout temporal de 60 dias sobre 620 dias
+              sintéticos, superou o baseline em todos os negócios: <strong>Mercado Bom Preço</strong>{" "}
+              (MAE R$ 464,85 vs. R$ 1.057,75 · −56,1%), <strong>Bar do Léo</strong> (MAE R$ 558,96 vs.
+              R$ 805,95 · −30,6%) e <strong>Linha &amp; Cor</strong> (MAE R$ 823,40 vs. R$ 1.165,79 ·
+              −29,4%). Para negócios recém-abertos (como o <strong>Café Primeiro Passo</strong>, com 14
+              dias), aplica-se uma floresta setorial separada com 18 negócios sintéticos do ramo.
             </p>
           </div>
 

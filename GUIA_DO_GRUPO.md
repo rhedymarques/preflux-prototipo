@@ -48,7 +48,7 @@ pnpm build:single   # recompila preflux_app.html auto-contido
    - Mostre o gráfico com **caminho central**, **variação possível (IC 95%)** e a pílula automática do **Dia mais apertado**.
    - **Plano Combinado**: clique no botão `+ Projetar` em mais de uma medida na lista (por exemplo, *Segurar gastos* + *Renegociar prazo*) e veja a linha laranja tracejada somar os efeitos em tempo real, exibindo o ganho acumulado e o aviso comemorativo de superação do déficit.
    - Role até os simuladores de **Desconto no Pix** e **Limite de parcelas** para demonstrar o cálculo de elasticidade e proteção de margem.
-   - Abra o acordeão **"Como calculamos esta demonstração"** para apresentar a fundamentação científica: modelo `Random Forest` com holdout temporal de 60 dias (MAE de R$ 136,54 vs. R$ 685,32 do baseline — redução de 80,1%) e 2.000 trajetórias de Monte Carlo.
+   - Abra o acordeão **"Como calculamos esta demonstração"** para apresentar a fundamentação científica: modelo `Random Forest` com holdout temporal de 60 dias (redução de erro de até 56,1% sobre o baseline nos casos individuais e floresta setorial para negócios recém-abertos) e 2.000 trajetórias de Monte Carlo.
 6. **Tela de `Perfil e conexões`**:
    - Clique no avatar no topo direito para mostrar a edição rápida do negócio, adição de fontes simuladas (incluindo upload real de CSV) e o botão **"Exportar dados"** (que baixa o `.csv` real de 60 dias).
 
