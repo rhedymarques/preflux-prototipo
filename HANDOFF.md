@@ -115,6 +115,7 @@ O escopo central do aplicativo, polimento do Prompt 4, motor financeiro, testes 
    - Acionar o workflow manual `.github/workflows/deploy-pages.yml` caso a visibilidade do repositório seja alterada ou haja plano pago do GitHub.
 2. **Exportação de Relatório Executivo em PDF**:
    - Gerar um resumo executivo formatado para impressão/PDF do diagnóstico e do plano combinado escolhido para apresentar a contadores ou gerentes de banco.
-3. **Persistência Remota Multi-dispositivo (Fase de Produção)**:
-   - Atualmente a demonstração persiste no navegador via `localStorage`. Em uma futura etapa de MVP de produção comercial, pode-se conectar a um backend com autenticação e banco de dados.
+3. **Execução do Plano de MVP Público ([`PLANO_MVP.md`](PLANO_MVP.md) — Versão 2.1)**:
+   - O repositório agora conta com o documento estratégico e técnico completo ([`PLANO_MVP.md`](PLANO_MVP.md)) detalhando a transição para o SaaS público (arquitetura FastAPI + PostgreSQL/Supabase com RLS, ingestão `.ofx`/`.csv` e calendário FEBRABAN, *Cold-Start* em 3 estágios e **Arquitetura Híbrida de IA com *Data Flywheel*** evoluindo de API externa para IA própria interna).
+
 

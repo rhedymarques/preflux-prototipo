@@ -1,6 +1,6 @@
 # Plano Estratégico e Técnico para o MVP Público — Preflux
 
-> **Status:** Versão 2.0 (Revisada e Alinhada ao Documento Executivo da Equipe · UFSCar Labs)  
+> **Status:** Versão 2.1 (Revisada com Arquitetura Híbrida de IA & *Data Flywheel* · UFSCar Labs)  
 > **Objetivo:** Transformar o protótipo validado no Inovathon (`rhedymarques/preflux-prototipo` + `rhedymarques/antecipa-inovathon`) em um SaaS financeiro aberto ao público geral para pequenos negócios brasileiros.  
 > **Equipe:** Rhédy Marques · Christian Hugo Cavalcante dos Santos · Otávio Martinez · Matheus Oliveira
 
@@ -18,7 +18,7 @@ Mais de 70% das micro e pequenas empresas no Brasil enfrentam crises severas de 
 A **Preflux** opera no fluxo **Consulta → Previsão → Diagnóstico → Comparação → Decisão**:
 - **Previsão de 30 e 60 dias com IC 95%:** Mostra o caminho central do saldo, o dia mais apertado e a faixa de variação possível.
 - **Diagnóstico antes da recomendação:** Separa matematicamente se o aperto decorre de **Descasamento de Prazo (*Timing*)** ou de **Pressão Estrutural de Margem**, bloqueando sugestões de crédito/antecipação ou promoções agressivas quando as saídas superam estruturalmente as entradas.
-- **Até 3 caminhos dinâmicos por nível de custo:** Compara medidas operacionais de custo zero, incentivos comerciais calibrados (Pix/promoção de estoque já pago) e antecipação parcial estritamente dimensionada pelo **CET (Custo Efetivo Total)**.
+- **Sugestão de medidas potencializada por IA + Motor Determinístico:** Combina precisão matemática com recomendações táticas personalizadas para o ramo do empreendedor, evoluindo de uma API de IA externa no lançamento para uma **IA proprietária treinada na base real de decisões da plataforma**.
 - **Isenção e independência:** A Preflux não é banco nem adquirente; não empurra crédito e trabalha exclusivamente a favor do caixa do lojista.
 
 ---
@@ -51,7 +51,13 @@ flowchart TD
         RF["Random Forest Regressor (Walk-Forward 60d)"]
         MC["Simulador de Monte Carlo (2.000 trajetórias nos resíduos)"]
         Calendar["Calendário Bancário FEBRABAN (Dias Úteis e Feriados)"]
-        Decision["Motor de Diagnóstico e 3 Caminhos por Nível de Custo"]
+        Decision["Motor de Diagnóstico e Travas Determinísticas"]
+    end
+
+    subgraph AI_Layer ["Camada de IA & Data Flywheel"]
+        LLM_API["Estágio 1: API de IA Externa (Gemini 2.5 Flash / GPT-4o-mini)"]
+        Feedback["Coleta de Feedback Real (Contexto → Ação → Resultado D+15)"]
+        Internal_AI["Estágios 2 e 3: RAG Setorial + IA Interna Própria (Ranker + SLM)"]
     end
 
     UI --> API
@@ -64,24 +70,30 @@ flowchart TD
     API --> Engine
     Engine --> Calendar
     Engine --> DB
+    Decision --> LLM_API
+    LLM_API --> Feedback
+    Feedback --> DB
+    DB --> Internal_AI
+    Internal_AI --> Decision
 ```
 
 ### 2.1. Stack Tecnológica Unificada
 1. **Frontend (Reaproveitamento direto de `preflux-prototipo`):**
    - **React 19 + TypeScript + Vite 8 + Tailwind CSS v4**, configurado com manifesto e *Service Worker* para instalação como **PWA (Progressive Web App)** no Android e iOS sem depender inicialmente da aprovação das lojas de aplicativos.
 2. **Backend e Motor Analítico (Reaproveitamento direto de `antecipa-inovathon`):**
-   - **FastAPI (Python 3.12)** executando tanto a API REST quanto os módulos `scikit-learn` (`RandomForestRegressor`), `numpy`/`pandas` e o motor de Monte Carlo no mesmo serviço, eliminando latência de rede e duplicidade de código.
+   - **FastAPI (Python 3.12)** executando tanto a API REST quanto os módulos `scikit-learn` (`RandomForestRegressor`), `numpy`/`pandas`, o motor de Monte Carlo e o orquestrador de IA no mesmo serviço.
 3. **Banco de Dados e Isolamento Multi-Tenant:**
-   - **PostgreSQL 16 (Supabase)** com **Row Level Security (RLS)** habilitado em todas as tabelas (`companies`, `users`, `bank_accounts`, `receivables_schedule`, `payables`, `daily_cashflow`, `forecasts`). Nenhum CNPJ consegue ler ou alterar registros de outro.
+   - **PostgreSQL 16 (Supabase)** com **Row Level Security (RLS)** habilitado em todas as tabelas (`companies`, `users`, `bank_accounts`, `receivables_schedule`, `payables`, `daily_cashflow`, `forecasts`, `action_outcomes`). Nenhum CNPJ consegue ler ou alterar registros de outro.
 
 ### 2.2. Orçamento de Infraestrutura Inicial (Bootstrapping Universitário)
-Para viabilizar o lançamento pelo grupo sem necessidade de capital de risco imediato, a arquitetura inicial opera com **custo fixo entre R$ 0 e R$ 65/mês** para os primeiros 50 negócios ativos:
+Para viabilizar o lançamento pelo grupo sem necessidade de capital de risco imediato, a arquitetura inicial opera com **custo fixo entre R$ 0 e R$ 70/mês** para os primeiros 50 negócios ativos:
 
 | Camada | Provedor Inicial | Limite Gratuito / Custo | Quando Escalar |
 | --- | --- | --- | --- |
 | **Frontend PWA** | Cloudflare Pages ou Vercel | **R$ 0/mês** (banda ilimitada no Cloudflare) | Acima de 10.000 acessos/dia |
 | **Banco + Auth** | Supabase (Free Tier) | **R$ 0/mês** (500 MB PostgreSQL · 50k usuários) | Acima de 500 negócios ativos (Plano Pro US$ 25) |
 | **Backend Python + Jobs** | Railway / Fly.io / VPS Hetzner (via *GitHub Student Pack*) | **R$ 0 a R$ 45/mês** (créditos estudantis ou VPS 2 vCPU / 4 GB RAM) | Acima de 200 negócios simultâneos |
+| **API de IA (Sugestões)** | Google Gemini 2.5 Flash ou OpenAI GPT-4o-mini | **R$ 0 a R$ 15/mês** (~R$ 0,08 por lojista/mês com cache) | Migrar para modelo próprio a partir de 1.000+ lojistas |
 | **Domínio `.com.br`** | Registro.br (`preflux.com.br`) | **R$ 40/ano** (~R$ 3,30/mês) | Fixo anual |
 | **Agregador Open Finance** | *Desativado no Dia 1* (uso de OFX + CSV gratuitos) | **R$ 0/mês** na fase inicial | Ativar Pluggy/Belvo apenas após ~30 assinantes pagantes cobrirem o custo da API |
 
@@ -114,14 +126,14 @@ Dados de pagamentos isolados não descrevem todo o caixa de uma empresa: **extra
 - **Regra do Motor de Conciliação:** Liquidações identificadas no extrato bancário sob rubricas de adquirentes (`CIELO`, `REDE`, `STONE`, `PAGSEGURO`, `IFOOD`) atualizam o saldo realizado hoje, abatendo automaticamente os recebíveis abertos correspondentes da agenda passada para **jamais contar a mesma venda duas vezes**.
 
 ### 3.4. Calendário Bancário FEBRABAN e Agenda de Recebíveis (Gravames)
-- **Feriados e Fins de Semana:** Diferente do protótipo estático, o motor em produção aplica a tabela oficial de feriados nacionais/municipais (FEBRABAN). Recebíveis de cartão (`D+1`, `D+30`) e boletos que caem no sábado, domingo ou feriado são deslocados para o **próximo dia útil bancário**, capturando com precisão o *"efeito segunda-feira"* (acúmulo de boletos antes da compensação das vendas de domingo).
-- **Recebíveis Livres vs. Gravados:** Caso o lojista já tenha antecipado vendas ou dado recebíveis em garantia (fumaça/trava de agenda nas registradoras CERC/TAG/Nuclea), ele pode marcar o percentual ou período já comprometido para que a Preflux considere apenas a **agenda livre** nas recomendações.
+- **Feriados e Fins de Semana:** O motor em produção aplica a tabela oficial de feriados nacionais/municipais (FEBRABAN). Recebíveis de cartão (`D+1`, `D+30`) e boletos que caem no sábado, domingo ou feriado são deslocados para o **próximo dia útil bancário**, capturando com precisão o *"efeito segunda-feira"* (acúmulo de boletos antes da compensação das vendas de domingo).
+- **Recebíveis Livres vs. Gravados:** Caso o lojista já tenha antecipado vendas ou dado recebíveis em garantia (trava de agenda nas registradoras CERC/TAG/Nuclea), ele pode marcar o percentual ou período já comprometido para que a Preflux considere apenas a **agenda livre** nas recomendações.
 
 ---
 
 ## 4. Evolução do Motor Preditivo: Cold-Start em 3 Estágios
 
-No protótipo acadêmico, três negócios possuíam 620 dias sintéticos e o *Café Primeiro Passo* possuía 14 dias apoiados por uma floresta setorial de 18 empresas. No mundo real, novos usuários chegam com **poucos dias de dados**. O MVP operará com um **Pipeline de Maturidade Progressiva**:
+No mundo real, novos usuários chegam com **poucos dias de dados**. O MVP operará com um **Pipeline de Maturidade Progressiva**:
 
 | Estágio | Volume de Histórico do Lojista | Estratégia de Modelagem | Faixa de Incerteza (IC 95%) |
 | --- | --- | --- | --- |
@@ -131,7 +143,7 @@ No protótipo acadêmico, três negócios possuíam 620 dias sintéticos e o *Ca
 
 ### 4.1. Regras Inegociáveis do Motor de Decisão
 1. **Separação Estrita entre Cenário-Base e Hipóteses de Ação:**
-   - A faixa de Monte Carlo (IC 95%) representa a incerteza do cenário-base. As curvas de medidas simuladas (Pix, parcelas, renegociação, campanhas, plano combinado) são apresentadas como projeções determinísticas parametrizadas, com transparência total sobre as hipóteses de elasticidade e canibalização.
+   - A faixa de Monte Carlo (IC 95%) representa a incerteza do cenário-base. As curvas de medidas simuladas são projeções determinísticas parametrizadas, com transparência total sobre as hipóteses de elasticidade e canibalização.
 2. **Cálculo de Campanhas sem Dupla Contagem:**
    - Quando o lojista simula uma promoção com estoque já pago, o motor considera apenas o **incremento líquido de vendas**, desconta o abatimento de preço concedido sobre as unidades que já seriam vendidas organicamente (canibalização) e **não lança novamente como saída de caixa o custo do estoque já quitado no passado**.
 3. **Três Caminhos Dinâmicos por Nível de Custo:**
@@ -142,25 +154,64 @@ No protótipo acadêmico, três negócios possuíam 620 dias sintéticos e o *Ca
 
 ---
 
-## 5. Roteiro de Implementação em 5 Fases (12 Semanas) e Papéis da Equipe
+## 5. Inteligência Artificial para Sugestão de Opções e *Data Flywheel* (Da API Externa à IA Própria)
+
+Para oferecer recomendações altamente personalizadas a qualquer nicho de pequeno negócio desde o primeiro dia — e construir uma barreira competitiva defensável no longo prazo —, a Preflux adotará uma **Arquitetura Híbrida de IA com Ciclo de Aprendizado Contínuo (*Data Flywheel*)**.
+
+### 5.1. Regra de Ouro Arquitetural: *"O Motor Calcula, a IA Contextualiza e Sugere"*
+Modelos de linguagem (LLMs) nunca devem calcular o fluxo de caixa sozinhos para evitar alucinações matemáticas. Na Preflux, a responsabilidade é dividida em 3 etapas rígidas:
+
+1. **Etapa 1 — Cálculo e Travas Determinísticas (Motor Python/TS):**
+   - O motor financeiro calcula o menor saldo previsto, o dia exato do aperto, o diagnóstico de causa-raiz (*Timing* vs. *Margem*) e define as **travas de segurança** (ex.: se o diagnóstico for *Pressão de Margem*, opções de crédito/antecipação e descontos agressivos recebem `status = blocked`).
+2. **Etapa 2 — Contextualização e Geração Tática via IA (*Structured Outputs*):**
+   - O backend envia um JSON estritamente anonimizado para a camada de IA contendo o ramo do negócio, mix de recebimento, giro de produtos, tamanho da janela de aperto e apenas as categorias de medidas permitidas pela Etapa 1.
+   - A IA gera (validada por *JSON Schema*):
+     - **Ações táticas específicas para o nicho do empreendedor** (ex.: combos de giro rápido para padaria vs. pacotes de serviços para salão de beleza vs. queima de grade para loja de calçados);
+     - **Textos prontos e acionáveis (1 clique para copiar):** rascunho de mensagem de WhatsApp educada e objetiva para o lojista enviar ao fornecedor solicitando prorrogação de boleto, ou texto de campanha de desconto no Pix para clientes recorrentes;
+     - **Explicação clara e empática** do motivo pelo qual cada medida ajuda ou prejudica aquele caixa específico.
+3. **Etapa 3 — Validação Matemática Final:**
+   - Os parâmetros sugeridos pela IA passam pelo simulador determinístico da Preflux antes de serem exibidos na tela, garantindo consistência contábil de 100% nos gráficos.
+
+### 5.2. Evolução em 3 Estágios: Da API Externa para a IA Interna da Preflux
+
+```mermaid
+flowchart LR
+    S1["Estágio 1: API de IA Externa\n(Gemini 2.5 Flash / GPT-4o-mini)\n0 a 200 lojistas"] --> S2["Estágio 2: API + Memória Coletiva\n(RAG com Taxas de Sucesso Reais)\n200 a 1.000 lojistas"]
+    S2 --> S3["Estágio 3: IA Interna Própria\n(Contextual Bandit + SLM Destilado)\n1.000+ lojistas"]
+```
+
+| Estágio | Escala da Plataforma | Arquitetura da IA | Como a Base da Preflux é Usada |
+| --- | --- | --- | --- |
+| **Estágio 1 — Lançamento Ágil** | **0 a 200 negócios** (Meses 1 a 4) | **API Externa de Baixo Custo** (`Gemini 2.5 Flash` ou `GPT-4o-mini` com *Structured Outputs* e cache semântico). Custo: ~R$ 0,08/lojista/mês. | A plataforma passa a registrar na tabela `action_outcomes` o ciclo completo: **(1) Contexto do Caixa e Ramo → (2) Sugestões apresentadas → (3) Medida escolhida pelo lojista → (4) Resultado real no saldo 15 e 30 dias depois**. |
+| **Estágio 2 — Inteligência Coletiva (RAG)** | **200 a 1.000 negócios** (Meses 5 a 9) | **API + Recuperação de Casos Reais da Base (*Retrieval-Augmented Generation*):** O prompt é enriquecido automaticamente com as taxas históricas de sucesso do mesmo segmento dentro da Preflux. | Antes de sugerir uma ação para um restaurante, o sistema consulta os resultados reais anonimizados de centenas de outros restaurantes da plataforma (ex.: quais medidas tiveram maior adesão e efetivamente evitaram o saldo negativo). |
+| **Estágio 3 — IA Proprietária Interna** | **1.000+ negócios** (Mês 10 em diante) | **Motor Recomendador Próprio (*Contextual Bandit* em LightGBM/XGBoost) + Modelo de Linguagem Compacto Interno (*Fine-Tuned SLM*, ex.: Llama 3 8B / Qwen 7B):** Hospedado na própria infraestrutura da Preflux. |1. O **Contextual Bandit** ranqueia matematicamente as medidas com base na probabilidade real de sucesso observada na base.<br>2. O **SLM interno** é treinado (*Model Distillation*) com os milhares de pares `contexto → recomendação vencedora` coletados nos Estágios 1 e 2, zerando a dependência de APIs externas. |
+
+### 5.3. Guardrails de Segurança, Privacidade e Resiliência
+- **Anonimização Zero-PII (Conformidade LGPD):** Nenhum dado identificável (CNPJ, razão social, nome de sócios ou nomes de terceiros) é enviado na chamada da API externa. Apenas vetores numéricos, segmento CNAE macro e categorias genéricas (`Fornecedor Principal`, `Produto Curva A`) compõem o payload.
+- **Imutabilidade das Travas Financeiras:** O modelo de IA não possui permissão para alterar saldos previstos, mudar o diagnóstico de causa-raiz ou recomendar endividamento quando a trava de margem estiver ativa.
+- **Fallback Determinístico Instantâneo (< 3s):** Se a API de IA externa apresentar latência superior a 3 segundos ou indisponibilidade, o backend retorna instantaneamente as sugestões parametrizadas do motor determinístico local, garantindo disponibilidade de 99,9%.
+
+---
+
+## 6. Roteiro de Implementação em 5 Fases (12 Semanas) e Papéis da Equipe
 
 ```mermaid
 flowchart LR
     Fase1["Fase 1: Fundação, Auth & DB (Sem. 1-2)"] --> Fase2["Fase 2: OFX, CSV & Calendário (Sem. 3-4)"]
-    Fase2 --> Fase3["Fase 3: Motor ML & Cold-Start (Sem. 5-6)"]
-    Fase3 --> Fase4["Fase 4: Alertas WhatsApp & PDF (Sem. 7-8)"]
+    Fase2 --> Fase3["Fase 3: Motor ML, Cold-Start & API IA (Sem. 5-6)"]
+    Fase3 --> Fase4["Fase 4: Alertas WhatsApp, Outcomes & PDF (Sem. 7-8)"]
     Fase4 --> Fase5["Fase 5: Piloto em São Carlos & Lançamento (Sem. 9-12)"]
 ```
 
 ### Divisão Sugerida de Frentes (UFSCar Labs)
-- **Backend Analítico, Modelos ML/Monte Carlo e Regras Financeiras:** Liderado por **Otávio Martinez** (evoluindo a base analítica de `antecipa-inovathon`).
+- **Backend Analítico, Modelos ML/Monte Carlo, Orquestração de IA e Regras Financeiras:** Liderado por **Otávio Martinez** (evoluindo a base analítica de `antecipa-inovathon`).
 - **Produto, UX/UI, Frontend PWA e Integração de Fluxos:** Liderado por **Rhédy Marques** (evoluindo `preflux-prototipo`).
-- **Ingestão de Dados (OFX/CSV), Conciliação, Validação de Negócio e Testes com Lojistas:** Liderado em conjunto por **Christian Hugo Cavalcante dos Santos** e **Matheus Oliveira**.
+- **Ingestão de Dados (OFX/CSV), Conciliação, Dataset de Outcomes e Testes com Lojistas:** Liderado em conjunto por **Christian Hugo Cavalcante dos Santos** e **Matheus Oliveira**.
 
 ### Detalhamento das Entregas por Fase
 
 #### Fase 1 — Fundação, Autenticação e Banco Multi-Tenant (Semanas 1 e 2)
-- [ ] Criação do banco PostgreSQL no Supabase com políticas RLS por `company_id`.
+- [ ] Criação do banco PostgreSQL no Supabase com políticas RLS por `company_id` (incluindo tabela `action_outcomes` para o futuro treinamento da IA própria).
 - [ ] Autenticação sem senha (*Magic Link* por e-mail e código via WhatsApp).
 - [ ] Adaptação do `preflux-prototipo` para consumir estados autenticados via API mantendo o modo demonstração público na landing page para visitantes.
 - [ ] Configuração de PWA (`manifest.json` + Service Worker) para instalação na tela inicial do celular.
@@ -171,32 +222,33 @@ flowchart LR
 - [ ] Inclusão dos templates de obrigações fiscais brasileiras (DAS, FGTS, Folha, Aluguel) e calendário de dias úteis FEBRABAN.
 - [ ] Implementação da trava de segurança do modo *"Somente Vendas"* vs. *"Caixa Completo"*.
 
-#### Fase 3 — Motor Preditivo de Produção e Cold-Start (Semanas 5 e 6)
+#### Fase 3 — Motor Preditivo, Cold-Start e Integração da API de IA (Semanas 5 e 6)
 - [ ] Exposição do pipeline Python (`RandomForestRegressor` + Monte Carlo 2.000 cenários) via FastAPI com execução em background (< 2 segundos por negócio).
 - [ ] Implementação dos Estágios 0, 1 e 2 de *Cold-Start* conforme o volume de dias importados pelo lojista.
-- [ ] Calibração dos 3 caminhos de recomendação com entrada da taxa real da maquininha/banco do cliente.
+- [ ] Integração do Estágio 1 de IA (`Gemini 2.5 Flash` / `GPT-4o-mini` com *JSON Schema* estrito, anonimização e fallback determinístico) para geração de sugestões táticas personalizadas e textos prontos de negociação.
 
-#### Fase 4 — Engajamento Proativo (WhatsApp) e Relatório Executivo (Semanas 7 e 8)
+#### Fase 4 — Engajamento Proativo (WhatsApp), Coleta de *Outcomes* e PDF (Semanas 7 e 8)
 - [ ] Job matinal diário que verifica se algum negócio entrará em zona de atenção/risco nos próximos 15 dias e envia resumo claro no WhatsApp do lojista.
+- [ ] Registro estruturado de *Feedback Loop* (qual sugestão o lojista marcou que aplicará e aferição automática do saldo 15 dias depois para alimentar o dataset proprietário da Preflux).
 - [ ] Exportação de **Relatório Executivo de Caixa em PDF** (1 página limpa com gráfico, diagnóstico e plano de ação combinado para enviar ao sócio ou contador).
-- [ ] Instrumentação de métricas de produto e acurácia preditiva (comparação entre saldo previsto há 7/15/30 dias e saldo realizado).
 
 #### Fase 5 — Piloto Controlado em São Carlos e Lançamento Público (Semanas 9 a 12)
 - [ ] **Semanas 9 e 10 (Beta Fechado Assistido):** Onboarding presencial/remoto com **10 a 15 pequenos negócios reais de São Carlos/SP** (bares, cafeterias, restaurantes e comércio local próximos à UFSCar).
-- [ ] Coleta de métricas reais de erro do modelo (MAE/WAPE em dados reais), calibração das elasticidades e ajustes de linguagem na interface.
+- [ ] Coleta de métricas reais de erro do modelo (MAE/WAPE em dados reais), avaliação da qualidade das sugestões da IA e ajustes de linguagem na interface.
 - [ ] **Semanas 11 e 12 (Abertura Pública):** Lançamento aberto com plano Gratuito e plano Pro.
 
 ---
 
-## 6. Métricas de Sucesso do MVP (KPIs)
+## 7. Métricas de Sucesso do MVP (KPIs)
 
 Para avaliar cientificamente e comercialmente se o MVP atingiu *Product-Market Fit*, serão acompanhados 4 indicadores:
 
 1. **Métrica Estrela Guia (*North Star Metric*):**
    - **Percentual de janelas de aperto identificadas com ≥ 7 dias de antecedência em que o lojista tomou uma decisão preventiva** (evitando cheque especial ou atraso de boleto).
-2. **Acurácia do Modelo em Produção (Ciência de Dados):**
-   - **WAPE (*Weighted Absolute Percentage Error*) em 15 e 30 dias:** Meta `< 15%` para negócios no Estágio 2 (90+ dias de histórico) e superação consistente do baseline ingênuo (repetir última semana).
+2. **Acurácia do Modelo e Eficácia da IA (Ciência de Dados):**
+   - **WAPE (*Weighted Absolute Percentage Error*) em 15 e 30 dias:** Meta `< 15%` para negócios no Estágio 2 (90+ dias de histórico) e superação consistente do baseline ingênuo.
    - **Calibração Empírica do IC 95%:** Verificar se entre 90% e 96% dos saldos diários realizados caem efetivamente dentro da faixa sombreada do gráfico.
+   - **Taxa de Adesão e Sucesso das Sugestões de IA:** Percentual de recomendações avaliadas como úteis pelo lojista e que resultaram em melhora mensurável do saldo em `D+15`.
 3. **Ativação e Engajamento (Produto):**
    - **Time-to-Value (TTV):** Tempo entre o cadastro e a primeira previsão de 60 dias gerada com dados reais (meta: `< 5 minutos` via upload de `.ofx` ou `.csv`).
    - **Retenção Semanal (WAU/MAU):** Meta `> 55%` dos lojistas consultando o caixa ou interagindo com o alerta semanal pelo menos 1 vez por semana.
@@ -205,12 +257,12 @@ Para avaliar cientificamente e comercialmente se o MVP atingiu *Product-Market F
 
 ---
 
-## 7. Modelo de Negócio e Sustentabilidade (Freemium B2B)
+## 8. Modelo de Negócio e Sustentabilidade (Freemium B2B)
 
 | Plano | Preço | Público-Alvo | Recursos Incluídos |
 | --- | --- | --- | --- |
 | **Preflux Essencial (Gratuito)** | **R$ 0** | MEIs e microempresas iniciantes | Previsão de 15 dias, 1 conta bancária, importação via `.ofx`/`.csv` e lançamento manual, diagnóstico de causa-raiz. |
-| **Preflux Pro** | **R$ 49/mês** (ou R$ 39/mês no anual) | Bares, restaurantes, lojas e mercados (faturamento até R$ 150k/mês) | Previsão completa de **30 e 60 dias com IC 95%**, simuladores ilimitados, **Plano de Ação Combinado**, alertas semanais no WhatsApp e exportação PDF/CSV. |
+| **Preflux Pro** | **R$ 49/mês** (ou R$ 39/mês no anual) | Bares, restaurantes, lojas e mercados (faturamento até R$ 150k/mês) | Previsão completa de **30 e 60 dias com IC 95%**, sugestões personalizadas por IA, **Plano de Ação Combinado**, alertas semanais no WhatsApp e exportação PDF/CSV. |
 | **Preflux Multi / Contábil** | **R$ 89/mês** | Negócios com filiais ou escritórios de contabilidade parceiros | Múltiplos CNPJs, conciliação multi-adquirente, painel comparativo e sincronização automática via Open Finance. |
 
 > **Retorno Imediato (ROI) para o Lojista:**  
@@ -218,11 +270,12 @@ Para avaliar cientificamente e comercialmente se o MVP atingiu *Product-Market F
 
 ---
 
-## 8. Conformidade Regulatória, Segurança e Ética (LGPD e BCB)
+## 9. Conformidade Regulatória, Segurança e Ética (LGPD e BCB)
 
 1. **Enquadramento Regulatório (Banco Central do Brasil):**
    - No MVP, a Preflux atua exclusivamente como **provedora de tecnologia e inteligência analítica (SaaS)**, sem movimentar recursos, sem custodiar valores e sem conceder empréstimos em nome próprio — o que **dispensa autorização de funcionamento como SCD/SEP ou Instituição de Pagamento**, permitindo lançamento imediato com baixo custo jurídico.
 2. **Privacidade e LGPD (Lei nº 13.709/2018):**
-   - **Minimização de dados:** Os extratos `.ofx` e `.csv` têm dados sensíveis de terceiros (como CPF de clientes pagadores de Pix) higienizados/anonimizados no momento da ingestão, armazenando apenas categoria, valor, data e modalidade de pagamento.
+   - **Minimização e Anonimização de Dados para IA:** Os extratos `.ofx` e `.csv` têm dados sensíveis de terceiros higienizados no momento da ingestão, e nenhuma informação pessoal ou societária (CNPJ/CPF/Razão Social) é transmitida para APIs externas de IA.
+   - **Consentimento para Treinamento Interno:** Termo de uso transparente informando que estatísticas agregadas e estritamente anonimizadas de desempenho de medidas compõem a inteligência coletiva da plataforma.
    - **Soberania do usuário:** A tela de Perfil mantém em produção os botões de **Exportação integral em CSV** (portabilidade) e **Exclusão definitiva e imediata de todos os dados** (*Right to be Forgotten*).
    - **Criptografia:** Dados em trânsito sob TLS 1.3 e banco criptografado em repouso (AES-256).
