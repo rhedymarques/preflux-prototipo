@@ -14,6 +14,7 @@ import {
   CheckCircle2,
   ChevronRight,
   Download,
+  FileText,
   KeyRound,
   LogOut,
   Plus,
@@ -30,6 +31,7 @@ import {
   type CustomProfile,
 } from "../lib/customBusiness";
 import { formatBRL, parseBRL } from "../lib/format";
+import { printExecutivePdfReport } from "../lib/report";
 import { Card, Eyebrow, SectionTitle, SyntheticFooter } from "./ui";
 
 type CustomSegment = CustomProfile["segment"];
@@ -609,16 +611,29 @@ export function ProfileScreen({
             onClick={handleExportCSV}
             className="flex min-h-12 items-center justify-center gap-2 rounded-full border border-primary/30 text-xs font-semibold text-primary hover:bg-surface-2"
           >
-            <Download className="size-4" aria-hidden /> Exportar dados
+            <Download className="size-4" aria-hidden /> Exportar CSV
           </button>
           <button
             type="button"
-            onClick={() => setConfirm(true)}
-            className="flex min-h-12 items-center justify-center gap-2 rounded-full border border-risk/30 text-xs font-semibold text-risk hover:bg-risk-soft"
+            onClick={() =>
+              printExecutivePdfReport({
+                business,
+                horizon: 60,
+                customProfile,
+              })
+            }
+            className="flex min-h-12 items-center justify-center gap-2 rounded-full border border-primary/30 bg-surface-2 text-xs font-semibold text-primary hover:bg-surface-3"
           >
-            <Trash2 className="size-4" aria-hidden /> Apagar meus dados
+            <FileText className="size-4" aria-hidden /> Relatório PDF (1 pág.)
           </button>
         </div>
+        <button
+          type="button"
+          onClick={() => setConfirm(true)}
+          className="mt-2 flex min-h-11 w-full items-center justify-center gap-2 rounded-full border border-risk/30 text-xs font-semibold text-risk hover:bg-risk-soft"
+        >
+          <Trash2 className="size-4" aria-hidden /> Apagar meus dados
+        </button>
         {exportedMsg && (
           <p
             role="status"

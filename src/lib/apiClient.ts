@@ -194,6 +194,48 @@ export async function syncCompanyToBackend(profile: CustomProfile): Promise<void
   }
 }
 
+export interface ServerForecastMeta {
+  modelName: string;
+  mae: number;
+  baselineMae: number;
+  improvementPct: number;
+  historySource: string;
+  monteCarloPaths: number;
+  probNegativeAtMin: number;
+  probAnyNegative: number;
+  engineMode: string;
+}
+
+export async function fetchServerForecastMeta(): Promise<ServerForecastMeta | null> {
+  const session = loadMvpSession();
+  if (!session || session.token.startsWith("local_token_")) return null;
+  try {
+    const res = await fetchWithTimeout("/api/company", {
+      method: "GET",
+      headers: {
+        Authorization: `Bearer ${session.token}`,
+      },
+    });
+    if (!res.ok) return null;
+    const data = await res.json();
+    const f = data?.mvpForecast;
+    if (!f?.model || !f?.monteCarlo) return null;
+    return {
+      modelName: String(f.model.name || "RandomForestRegressor"),
+      mae: Number(f.model.mae || 0),
+      baselineMae: Number(f.model.baselineMae || 0),
+      improvementPct: Number(f.model.improvementPct || 0),
+      historySource: String(f.model.historySource || "segment_prior_calibrated"),
+      monteCarloPaths: Number(f.monteCarlo.paths || 2000),
+      probNegativeAtMin: Number(f.monteCarlo.probNegativeAtMin || 0),
+      probAnyNegative: Number(f.monteCarlo.probAnyNegative || 0),
+      engineMode: String(f.recommendations?.engineMode || "deterministic-local-copilot"),
+    };
+  } catch {
+    return null;
+  }
+}
+
 export async function recordActionOutcome(params: {
   optionId: string;
   segment: string;

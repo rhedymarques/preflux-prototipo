@@ -268,6 +268,214 @@ class TestPrefluxMvpBackend(unittest.TestCase):
         )
         self.assertTrue(out_res["ok"])
 
+    def test_walk_forward_model_and_monte_carlo_2000_paths(self) -> None:
+        from datetime import timedelta
+
+        start_dt = date(2026, 9, 15)
+        daily_history = []
+        for idx in range(35):
+            d_curr = start_dt - timedelta(days=35 - idx)
+            inflow = (
+                2200.0
+                + (550.0 if d_curr.weekday() in (4, 5) else 0.0)
+                + (380.0 if not is_business_day(d_curr - timedelta(days=1)) and is_business_day(d_curr) else 0.0)
+                + (idx * 12.5)
+            )
+            outflow = 920.0 + (410.0 if d_curr.day in (5, 10, 15, 20) else 0.0)
+            daily_history.append(
+                {
+                    "date": d_curr.isoformat(),
+                    "inflow": inflow,
+                    "outflow": outflow,
+                    "netFlow": inflow - outflow,
+                }
+            )
+        state = {
+            "id": "comp-rf-test",
+            "name": "Restaurante Sabor Real",
+            "segment": "Bar e restaurante",
+            "tenure": "Mais de 2 anos",
+            "initialBalance": 3800.0,
+            "monthlySales": 64000.0,
+            "historyDays": 95,
+            "bills": [
+                {"id": "aluguel", "label": "Aluguel", "amount": 4500.0, "day": 5},
+                {"id": "forn", "label": "Fornecedor Carnes", "amount": 6800.0, "day": 10},
+            ],
+            "entries": [],
+            "paid": [],
+            "dailyHistory": daily_history,
+        }
+        res = generate_mvp_forecast(state, base_date=start_dt)
+        self.assertEqual(res["monteCarlo"]["paths"], 2000)
+        self.assertEqual(res["model"]["historySource"], "observed_statement")
+        self.assertEqual(res["model"]["trees"], 100)
+        self.assertGreater(res["model"]["baselineMae"], 0.0)
+        self.assertLessEqual(res["model"]["mae"], res["model"]["baselineMae"] * 1.05)
+
+        for pt in res["forecast"]:
+            self.assertLessEqual(pt["lower"], pt["central"])
+            self.assertLessEqual(pt["central"], pt["upper"])
+
+        self.assertGreaterEqual(res["monteCarlo"]["probNegativeAtMin"], 0.0)
+        self.assertLessEqual(res["monteCarlo"]["probNegativeAtMin"], 1.0)
+
+    def test_llm_http_connector_zero_pii_and_guardrail_fallback(self) -> None:
+        import json
+        from backend.ai_client import contains_pii_leak
+
+        captured_payloads: list[str] = []
+
+        def fake_gemini_valid(url: str, body: bytes, headers: dict, timeout: float) -> bytes:
+            body_str = body.decode("utf-8")
+            captured_payloads.append(body_str)
+            llm_json = {
+                "recommendedOptionId": "fornecedor",
+                "headline": "Renegociar boleto principal do {{NEGOCIO}}",
+                "why": "O {{NEGOCIO}} tem faturamento saudável, mas precisa alinhar vencimento.",
+                "whatsappScripts": {
+                    "fornecedor": "Olá fornecedor, aqui é do {{NEGOCIO}}, podemos dividir em 2x?",
+                    "pixParcelas": "Desconto no Pix hoje no {{NEGOCIO}}!",
+                    "promocao": "Semana especial no {{NEGOCIO}}.",
+                    "antecipar": "Antecipar só o estritamente necessário no {{NEGOCIO}}.",
+                    "gastos": "Segurar compras extras no {{NEGOCIO}}.",
+                },
+            }
+            envelope = {
+                "candidates": [
+                    {"content": {"parts": [{"text": json.dumps(llm_json, ensure_ascii=False)}]}}
+                ]
+            }
+            return json.dumps(envelope).encode("utf-8")
+
+        def fake_gemini_violates_guardrail(url: str, body: bytes, headers: dict, timeout: float) -> bytes:
+            # Tenta recomendar 'promocao' quando marginLocked=True -> deve ser rejeitado!
+            llm_json = {
+                "recommendedOptionId": "promocao",
+                "headline": "Queima de estoque no {{NEGOCIO}}",
+                "why": "Desconto agressivo.",
+                "whatsappScripts": {
+                    "fornecedor": "a",
+                    "pixParcelas": "b",
+                    "promocao": "c",
+                    "antecipar": "d",
+                    "gastos": "e",
+                },
+            }
+            envelope = {"candidates": [{"content": {"parts": [{"text": json.dumps(llm_json)}]}}]}
+            return json.dumps(envelope).encode("utf-8")
+
+        state = {
+            "id": "comp-pii-test",
+            "name": "Empório Segredo Paulista LTDA",
+            "cnpj": "12.345.678/0001-99",
+            "segment": "Mercado de bairro",  # gross_margin 0.24 -> aciona marginLocked=True
+            "tenure": "Mais de 2 anos",
+            "initialBalance": 1200.0,
+            "monthlySales": 80000.0,
+            "historyDays": 45,
+            "bills": [{"id": "forn", "label": "Atacadista Central", "amount": 9500.0, "day": 18}],
+            "entries": [],
+            "paid": [],
+        }
+
+        old_key = os.environ.get("GEMINI_API_KEY")
+        try:
+            os.environ["GEMINI_API_KEY"] = "test-gemini-key"
+            res_ok = generate_mvp_forecast(state, llm_transport=fake_gemini_valid)
+            self.assertEqual(res_ok["recommendations"]["engineMode"], "gemini-2.5-flash")
+            self.assertEqual(res_ok["recommendations"]["recommendedOptionId"], "fornecedor")
+            # Confirma hidratação local do marcador {{NEGOCIO}}
+            self.assertIn("Empório Segredo Paulista LTDA", res_ok["recommendations"]["headline"])
+            # Confirma que o payload enviado ao provedor externo NÃO contém razão social nem CNPJ (Zero-PII)
+            self.assertEqual(len(captured_payloads), 1)
+            self.assertFalse(
+                contains_pii_leak(
+                    captured_payloads[0],
+                    ["Empório Segredo Paulista LTDA", "12.345.678/0001-99"],
+                )
+            )
+
+            # Agora testa rejeição de resposta que viola a trava de margem (tentando sugerir 'promocao')
+            res_blocked = generate_mvp_forecast(state, llm_transport=fake_gemini_violates_guardrail)
+            self.assertEqual(
+                res_blocked["recommendations"]["engineMode"],
+                "fallback-after-gemini-validation-error",
+            )
+            self.assertNotIn(res_blocked["recommendations"]["recommendedOptionId"], ("promocao", "antecipar"))
+        finally:
+            if old_key is None:
+                os.environ.pop("GEMINI_API_KEY", None)
+            else:
+                os.environ["GEMINI_API_KEY"] = old_key
+
+    def test_morning_whatsapp_digest_and_d15_outcome_flywheel(self) -> None:
+        from backend.alerts import measure_d15_action_outcomes, run_morning_whatsapp_digest
+        from backend.db import get_connection, segment_outcome_stats
+
+        code = create_otp_code("dono@baralerta.com.br", db_path=self.tmp_db.name)
+        sess = verify_otp_and_create_session(
+            "dono@baralerta.com.br",
+            code,
+            business_name="Bar do Alerta",
+            db_path=self.tmp_db.name,
+        )
+        comp_id = sess["company"]["id"]
+        user_id = sess["user"]["id"]
+
+        # Configura saldo baixo e boleto alto nos próximos 15 dias para acionar o alerta matinal
+        upsert_company_profile(
+            comp_id,
+            user_id,
+            {
+                "initialBalance": 500.0,
+                "monthlySales": 35000.0,
+                "bills": [{"id": "forn", "label": "Distribuidora Bebidas", "amount": 9200.0, "day": 20}],
+            },
+            db_path=self.tmp_db.name,
+        )
+
+        digest_1 = run_morning_whatsapp_digest(db_path=self.tmp_db.name, base_date=date(2026, 9, 15))
+        self.assertTrue(digest_1["ok"])
+        self.assertEqual(digest_1["alertsTriggered"], 1)
+        self.assertIn("Bar do Alerta", digest_1["alerts"][0]["message"])
+
+        # Segunda execução no mesmo dia deve deduplicar via tabela alert_log
+        digest_2 = run_morning_whatsapp_digest(db_path=self.tmp_db.name, base_date=date(2026, 9, 15))
+        self.assertEqual(digest_2["alertsTriggered"], 0)
+        self.assertEqual(digest_2["skippedAlreadySentToday"], 1)
+
+        # Testa aferição D+15 do Data Flywheel
+        t0 = 1_700_000_000
+        conn = get_connection(self.tmp_db.name)
+        with conn:
+            conn.execute(
+                """
+                INSERT INTO action_outcomes (
+                    id, company_id, segment, diagnosis_cause, option_id,
+                    min_balance_before, estimated_effect, status, notes, created_at
+                ) VALUES ('out-d15-1', ?, 'Bar e restaurante', 'timing', 'fornecedor', -1500.0, 2200.0, 'committed', '', ?)
+                """,
+                (comp_id, t0),
+            )
+            # Atualiza empresa em D+16 com saldo positivo de R$ 1.850
+            conn.execute(
+                "UPDATE companies SET initial_balance = 1850.0, updated_at = ? WHERE id = ?",
+                (t0 + 16 * 86400, comp_id),
+            )
+        conn.close()
+
+        measured = measure_d15_action_outcomes(
+            db_path=self.tmp_db.name,
+            now_ts=t0 + 16 * 86400,
+        )
+        self.assertTrue(measured["ok"])
+        self.assertEqual(measured["measuredSuccess"], 1)
+
+        stats = segment_outcome_stats("Bar e restaurante", db_path=self.tmp_db.name)
+        self.assertEqual(stats["byOption"]["fornecedor"]["measuredCount"], 1)
+        self.assertEqual(stats["byOption"]["fornecedor"]["successRate"], 1.0)
+
 
 if __name__ == "__main__":
     unittest.main()

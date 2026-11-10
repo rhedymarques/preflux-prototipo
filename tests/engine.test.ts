@@ -280,5 +280,20 @@ test("Calendário Bancário FEBRABAN desloca feriados/fins de semana e gera temp
   assert.ok(simples.some((b) => b.label.includes("5º dia útil")));
 });
 
+test("Gerador de Relatório Executivo de Caixa (PDF/HTML 1 página) inclui gráfico SVG, plano combinado e aviso de dados sintéticos", async () => {
+  const { buildExecutiveReportHtml } = await import("../src/lib/report.ts");
+  const bar = businesses.find((b) => b.id === "bar")!;
 
+  const html = buildExecutiveReportHtml({
+    business: bar,
+    horizon: 60,
+    activeOptionOverlays: ["fornecedor", "pixParcelas"],
+  });
 
+  assert.ok(html.includes("<!DOCTYPE html>"));
+  assert.ok(html.includes(bar.name));
+  assert.ok(html.includes("<svg"));
+  assert.ok(html.includes("Plano Combinado Simulado (2 medidas)"));
+  assert.ok(html.includes("dados sintéticos"));
+  assert.ok(html.includes("UFSCar Labs"));
+});

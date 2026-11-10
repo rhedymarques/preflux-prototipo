@@ -10,12 +10,18 @@ Implementa:
 
 from __future__ import annotations
 
-import math
-import os
 from datetime import date, timedelta
 from typing import Any, Dict, List, Optional
 
-from .calendar_br import is_business_day, next_business_day, nth_business_day
+from .ai_client import (
+    HttpTransport,
+    build_zero_pii_prompt_payload,
+    call_external_llm_copilot,
+    get_allowed_options,
+    select_best_option_with_rag,
+)
+from .calendar_br import next_business_day, nth_business_day
+from .forecasting import fit_and_simulate_forecast
 
 
 SEGMENT_PRIORS: Dict[str, Dict[str, Any]] = {
@@ -101,10 +107,15 @@ def resolve_cold_start_stage(history_days: int, tenure: str) -> Dict[str, Any]:
 def generate_mvp_forecast(
     company_state: Dict[str, Any],
     base_date: Optional[date] = None,
+    rag_stats: Optional[Dict[str, Any]] = None,
+    llm_transport: Optional[HttpTransport] = None,
 ) -> Dict[str, Any]:
     """
-    Executa a projeção de 60 dias aplicando o Calendário Bancário FEBRABAN,
-    conciliação de lançamentos manuais/importados, estágios de Cold-Start e diagnóstico.
+    Executa a projeção de 60 dias aplicando:
+    - Calendário Bancário FEBRABAN (deslocamento de vencimentos e liquidação de cartões);
+    - Treinamento Walk-Forward (RandomForest / Bagged Ensemble) + 2.000 trajetórias de Monte Carlo;
+    - Conciliação de lançamentos manuais/importados, estágios de Cold-Start e diagnóstico;
+    - Orquestrador Híbrido de Sugestões (Gemini/OpenAI Zero-PII + RAG setorial + fallback determinístico).
     """
     start_dt = base_date or date(2026, 9, 15)
     segment = company_state.get("segment") or "Bar e restaurante"
@@ -187,52 +198,21 @@ def generate_mvp_forecast(
         else:
             manual_by_date[eff_iso] = manual_by_date.get(eff_iso, 0.0) + sign * amt
 
-    balance = initial_balance + immediate_delta
-    pending_weekend_card_settlement = 0.0
-    points: List[Dict[str, Any]] = []
+    sim_bundle = fit_and_simulate_forecast(
+        company_state=company_state,
+        start_dt=start_dt,
+        prior=prior,
+        daily_sales_base=daily_sales_base,
+        daily_cost_base=daily_cost_base,
+        sigma_base=sigma_base,
+        cold_start=cold_start,
+        initial_balance_effective=initial_balance + immediate_delta,
+        scheduled_by_date=scheduled_by_date,
+        manual_by_date=manual_by_date,
+        n_paths=2000,
+    )
 
-    for i in range(60):
-        curr = start_dt + timedelta(days=i)
-        iso = curr.isoformat()
-        bday = is_business_day(curr)
-
-        if i > 0:
-            # Sazonalidade semanal: sexta (4) e sábado (5) vendem mais; segunda (0) vende menos
-            wd = curr.weekday()
-            season = prior["weekend_boost"] if wd in (4, 5) else (0.78 if wd == 0 else 1.0)
-            wave = math.sin(i * 0.45) * (daily_sales_base * 0.08)
-            gross_sales = max(0.0, daily_sales_base * season + wave)
-
-            pix_cash_part = gross_sales * (1.0 - prior["card_share"])
-            card_part = gross_sales * prior["card_share"]
-
-            # Regra bancária FEBRABAN: vendas de cartão em fim de semana/feriado só liquidam no próximo dia útil
-            if bday:
-                inflow = pix_cash_part + card_part + pending_weekend_card_settlement
-                pending_weekend_card_settlement = 0.0
-            else:
-                inflow = pix_cash_part
-                pending_weekend_card_settlement += card_part
-
-            outflow_bills = sum(item["amount"] for item in scheduled_by_date.get(iso, []))
-            manual_delta = manual_by_date.get(iso, 0.0)
-            balance += inflow - daily_cost_base - outflow_bills + manual_delta
-
-        # Faixa de incerteza IC 95% cresce com sqrt(t)
-        band = round(sigma_base * (0.42 + math.sqrt(i + 1) * 0.24))
-        central = round(balance)
-        points.append(
-            {
-                "day": i + 1,
-                "date": iso,
-                "central": central,
-                "lower": central - band,
-                "upper": central + band,
-                "isBusinessDay": bday,
-                "scheduledBills": scheduled_by_date.get(iso, []),
-            }
-        )
-
+    points = sim_bundle["points"]
     min_pt = min(points, key=lambda p: p["central"])
     end_pt = points[-1]
     neg_days = sum(1 for p in points if p["central"] < 0)
@@ -282,18 +262,24 @@ def generate_mvp_forecast(
         min_point=min_pt,
         end_point=end_pt,
         diagnosis=diagnosis,
+        rag_stats=rag_stats,
+        llm_transport=llm_transport,
     )
 
     return {
         "coverageMode": coverage_mode,
         "coldStart": cold_start,
         "diagnosis": diagnosis,
+        "model": sim_bundle["model"],
+        "monteCarlo": sim_bundle["monteCarlo"],
         "summary": {
             "currentBalance": points[0]["central"],
             "minBalance": min_pt["central"],
             "minDate": min_pt["date"],
             "endBalance60d": end_pt["central"],
             "negativeDays": neg_days,
+            "probNegativeAtMin": sim_bundle["monteCarlo"]["probNegativeAtMin"],
+            "probAnyNegative": sim_bundle["monteCarlo"]["probAnyNegative"],
         },
         "recommendations": recommendations,
         "forecast": points,
@@ -305,33 +291,51 @@ def build_ai_or_deterministic_recommendations(
     min_point: Dict[str, Any],
     end_point: Dict[str, Any],
     diagnosis: Dict[str, Any],
+    rag_stats: Optional[Dict[str, Any]] = None,
+    llm_transport: Optional[HttpTransport] = None,
 ) -> Dict[str, Any]:
     """
     Camada Híbrida de IA & Data Flywheel (Seção 5 do PLANO_MVP.md):
     - Etapa 1: Respeita as travas determinísticas (`marginLocked`, `coverageMode`).
-    - Etapa 2: Gera recomendações táticas personalizadas para o ramo e textos prontos de WhatsApp.
-      Se `GEMINI_API_KEY` ou `OPENAI_API_KEY` estiver configurada no ambiente, aciona o provedor externo
-      com JSON Schema; caso contrário (ou em fallback < 3s), usa o gerador determinístico contextualizado
-      enriquecido pelas estatísticas reais da tabela `action_outcomes`.
+    - Etapa 2: Monta payload Zero-PII (sem razão social/CNPJ) com estatísticas RAG do setor.
+      Se `GEMINI_API_KEY` ou `OPENAI_API_KEY` estiver configurada, executa chamada HTTP real (< 3s)
+      com validação de JSON Schema e hidrata `{{NEGOCIO}}` localmente; caso contrário (ou se o LLM
+      exceder 3s ou violar travas), utiliza o gerador determinístico enriquecido pelo RAG.
     """
-    ai_provider = (
-        "gemini-2.5-flash"
-        if os.environ.get("GEMINI_API_KEY")
-        else ("gpt-4o-mini" if os.environ.get("OPENAI_API_KEY") else "deterministic-local-copilot")
-    )
-
-    name = company_state.get("name") or "seu negócio"
-    segment = company_state.get("segment") or "Bar e restaurante"
+    name = str(company_state.get("name") or "seu negócio")
     bills = company_state.get("bills") or []
     largest_bill = max(bills, key=lambda b: float(b.get("amount") or 0.0)) if bills else None
-    largest_label = largest_bill["label"] if largest_bill else "Fornecedor principal"
+    largest_label = str(largest_bill["label"]) if largest_bill else "Fornecedor principal"
     largest_amt = float(largest_bill["amount"]) if largest_bill else 3500.0
     gap = abs(min(0, int(min_point["central"])))
     min_date_br = "/".join(reversed(str(min_point["date"]).split("-")[1:]))
 
     outcomes = company_state.get("outcomes") or []
+    margin_locked = bool(diagnosis.get("marginLocked"))
+    allowed_options = get_allowed_options(margin_locked)
 
-    whatsapp_scripts = {
+    zero_pii_payload = build_zero_pii_prompt_payload(
+        company_state=company_state,
+        min_point=min_point,
+        end_point=end_point,
+        diagnosis=diagnosis,
+        rag_stats=rag_stats,
+    )
+
+    llm_result, provider_mode = call_external_llm_copilot(
+        zero_pii_payload=zero_pii_payload,
+        business_name=name,
+        timeout=3.0,
+        transport=llm_transport,
+    )
+
+    best_opt_id, best_success_rate = select_best_option_with_rag(
+        diagnosis=diagnosis,
+        min_balance=float(min_point["central"]),
+        rag_stats=rag_stats,
+    )
+
+    default_scripts = {
         "fornecedor": (
             f"Olá, equipe de {largest_label}! Tudo bem? Aqui é do {name}. "
             f"Estamos organizando nosso calendário de recebíveis de cartão deste mês e gostaríamos de solicitar "
@@ -355,10 +359,34 @@ def build_ai_or_deterministic_recommendations(
         ),
     }
 
+    default_headlines = {
+        "fornecedor": f"Renegociar {largest_label} antes de {min_date_br}",
+        "pixParcelas": "Incentivar recebimento via Pix nas vendas da semana",
+        "promocao": "Campanha pontual de giro rápido no Pix/Débito",
+        "antecipar": f"Antecipar apenas R$ {max(1000, gap):,.0f} para cobrir o dia {min_date_br}",
+        "gastos": f"Conter saídas não essenciais até {min_date_br}",
+    }
+
+    if llm_result:
+        recommended_id = llm_result["recommendedOptionId"]
+        headline = llm_result["headline"]
+        why = llm_result["why"]
+        whatsapp_scripts = llm_result["whatsappScripts"]
+    else:
+        recommended_id = best_opt_id
+        headline = default_headlines.get(best_opt_id, default_headlines["fornecedor"])
+        why = str(diagnosis.get("detail") or "")
+        whatsapp_scripts = default_scripts
+
     return {
-        "engineMode": ai_provider,
+        "engineMode": provider_mode,
         "zeroPiiCompliant": True,
-        "marginLocked": bool(diagnosis.get("marginLocked")),
+        "marginLocked": margin_locked,
+        "allowedOptions": allowed_options,
+        "recommendedOptionId": recommended_id,
+        "headline": headline,
+        "why": why,
+        "sectorSuccessRate": best_success_rate,
         "flywheelOutcomesRecorded": len(outcomes),
         "whatsappScripts": whatsapp_scripts,
     }

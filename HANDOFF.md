@@ -96,6 +96,23 @@
    - Em [`src/components/OptionDetail.tsx`](src/components/OptionDetail.tsx): geração de mensagens prontas para WhatsApp (renegociação com fornecedor ou campanha Pix) com cópia em 1 clique + botão de registro de decisão no *Data Flywheel* (`action_outcomes`).
    - Em [`src/components/ProfileScreen.tsx`](src/components/ProfileScreen.tsx): login sem senha por código de 6 dígitos, importação `.OFX`/`.CSV` e configuração de percentual de agenda de cartão já antecipada/gravada.
 
+### 3.5. Implementação das Fases 3 e 4 do MVP (Motor Walk-Forward + 2.000 Monte Carlo, Copiloto LLM Zero-PII/RAG, Alertas Matinais WhatsApp, Aferição D+15 e Relatório Executivo PDF)
+1. **Motor Preditivo Walk-Forward + 2.000 Trajetórias de Monte Carlo (`backend/forecasting.py`)**:
+   - Constrói série histórica diária de 120 dias a partir do extrato observado (`history_daily` alimentada por `.OFX`/`.CSV`) ou prior setorial calibrado via Empirical Bayes.
+   - Extrai 17 variáveis (dia da semana, dia útil bancário FEBRABAN, pico de liquidação pós-feriado/fim de semana, harmônicos do dia do mês, lags `t-1`, `t-7`, `t-14` e janelas móveis de 7 e 28 dias).
+   - Executa validação Walk-Forward em holdout temporal (`RandomForestRegressor` de 100 árvores quando `scikit-learn` está instalado ou `NumpyBaggedRegressor` de 100 estimadores em NumPy puro como fallback) comparando o MAE contra o baseline de média móvel de 28 dias.
+   - Simula **2.000 trajetórias estocásticas de Monte Carlo** via bootstrap dos resíduos empíricos escalados pelo estágio de *Cold-Start*, gerando os percentis `P2.5` (`lower`), `P50` (`central`) e `P97.5` (`upper`) e a probabilidade exata de saldo negativo no vale (`probNegativeAtMin`).
+2. **Conector HTTP Real para Gemini 2.5 Flash / GPT-4o-mini + RAG Setorial (`backend/ai_client.py`)**:
+   - Monta payload estritamente **Zero-PII** (`build_zero_pii_prompt_payload`), omitindo razão social, CNPJ e contatos, usando o marcador `{{NEGOCIO}}` e hidratando localmente após o retorno.
+   - Realiza chamada HTTP real com timeout de 3 segundos para Gemini 2.5 Flash (`GEMINI_API_KEY`) ou OpenAI GPT-4o-mini (`OPENAI_API_KEY`) com validação rígida de JSON Schema (`validate_and_hydrate_copilot_response`).
+   - Impõe **Trava Determinística de Segurança**: quando `marginLocked = True` (causa `'margem'` ou modo `'sales_only'`), rejeita qualquer resposta da LLM que tente sugerir `'promocao'` ou `'antecipar'` e faz fallback imediato para o motor determinístico enriquecido pelo RAG setorial (`segment_outcome_stats`).
+3. **Alertas Matinais Proativos de WhatsApp e Aferição D+15 do *Data Flywheel* (`backend/alerts.py` & `backend/jobs.py`)**:
+   - Endpoint `POST /api/alerts/morning-digest` e CLI `python3 -m backend.jobs morning-digest`: varrem empresas ativas, projetam os próximos 15 dias, detectam risco de vale negativo (`min_15 < 0` ou `P(negativo) >= 35%`), deduplicam envios diários na tabela `alert_log` e disparam via `WHATSAPP_API_URL` (ou registram em modo `dry_run` local).
+   - Endpoint `POST /api/outcomes/measure` e CLI `python3 -m backend.jobs measure-outcomes`: avaliam decisões `'committed'` há 15+ dias cujo saldo bancário foi atualizado pós-D+15, classificando em `'measured_success'` ou `'measured_neutral'` e alimentando `GET /api/outcomes/stats`.
+4. **Relatório Executivo de Caixa em PDF de 1 Página (`src/lib/report.ts`)**:
+   - Gera documento A4 autocontido de 1 página com gráfico vetorial SVG inline (curva central, banda IC 95% e curva do Plano Combinado), diagnóstico de causa-raiz, indicadores de 30d/60d, tabela comparativa das 5 opções e aviso de transparência de dados sintéticos.
+   - Integrado com botões de exportação direta (`printExecutivePdfReport`) em [`src/components/PrefluxHome.tsx`](src/components/PrefluxHome.tsx) e [`src/components/ProfileScreen.tsx`](src/components/ProfileScreen.tsx).
+
 ---
 
 ## 4. Como Visualizar e Verificar o Projeto
@@ -110,22 +127,17 @@ Todos os comandos abaixo devem passar com código de saída `0`:
 
 ```bash
 pnpm typecheck      # Verifica tipos TypeScript (tsc --noEmit)
-pnpm test           # Executa os 11 testes automatizados do frontend/motor (tests/engine.test.ts)
-pnpm test:api       # Executa os 6 testes automatizados do backend FastAPI (backend/tests/test_mvp_backend.py)
+pnpm test           # Executa os 12 testes automatizados do frontend/motor/PDF (tests/engine.test.ts)
+pnpm test:api       # Executa os 9 testes automatizados do backend FastAPI (backend/tests/test_mvp_backend.py)
 pnpm build          # Compila o bundle de produção em dist/ via Vite 8 (base: './')
 pnpm build:single   # Executa vite build + scripts/build-single.mjs gerando preflux_app.html
 ```
 
 ---
 
-## 5. O Que Continua Pendente / Próximos Passos (Fases 3 a 5 do `PLANO_MVP.md`)
+## 5. O Que Continua Pendente / Próximos Passos (Fase 5 — Operação Externa e Piloto)
 
-1. **Plugar Credenciais de Produção (Supabase + API de IA Externa)**:
-   - Executar [`backend/schema_postgres_supabase.sql`](backend/schema_postgres_supabase.sql) no projeto Supabase e configurar `GEMINI_API_KEY` ou `OPENAI_API_KEY` no servidor para ativar a geração via LLM externo sobre as travas determinísticas.
-2. **Alertas Ativos via WhatsApp e Exportação Executiva em PDF (Fase 4)**:
-   - Conectar o job matinal de alertas à Evolution API / WhatsApp Cloud API e adicionar exportação de 1 página em PDF.
-3. **Piloto Assistido em São Carlos (Fase 5)**:
-   - Realizar o onboarding de 10 a 15 pequenos comércios reais próximos à UFSCar usando a importação `.OFX` e `.CSV`.
-
-
-
+1. **Configuração de Chaves Reais de Produção (Infraestrutura Externa)**:
+   - Executar [`backend/schema_postgres_supabase.sql`](backend/schema_postgres_supabase.sql) em uma instância gerenciada do Supabase e definir as variáveis de ambiente `GEMINI_API_KEY` (ou `OPENAI_API_KEY`), `WHATSAPP_API_URL`, `WHATSAPP_API_TOKEN` e `PREFLUX_CRON_SECRET` no servidor de produção (as integrações HTTP foram validadas com transporte simulado em testes automatizados, pois não há chaves externas neste ambiente).
+2. **Piloto Assistido em São Carlos (Fase 5 do `PLANO_MVP.md`)**:
+   - Realizar o onboarding de 10 a 15 pequenos comércios reais próximos à UFSCar usando a importação `.OFX` e `.CSV`, acompanhando a retenção semanal e o acúmulo de registros aferidos em D+15 na tabela `action_outcomes`.

@@ -69,7 +69,12 @@ pnpm dev:api
 # 3. Em outro terminal, iniciar o Frontend PWA
 pnpm dev
 ```
-Quando o backend está ativo, o cabeçalho exibe **`MVP · API ativa`**, habilitando login sem senha (código OTP de 6 dígitos), persistência multi-empresa em banco de dados e gravação real na tabela `action_outcomes` (*Data Flywheel*). Para produção no Supabase, basta executar [`backend/schema_postgres_supabase.sql`](backend/schema_postgres_supabase.sql) no SQL Editor.
+Quando o backend está ativo, o cabeçalho exibe **`MVP · API ativa`**, habilitando login sem senha (código OTP de 6 dígitos), persistência multi-empresa em banco de dados, treinamento Walk-Forward + 2.000 trajetórias de Monte Carlo e gravação real na tabela `action_outcomes` (*Data Flywheel*). Para produção no Supabase, basta executar [`backend/schema_postgres_supabase.sql`](backend/schema_postgres_supabase.sql) no SQL Editor.
+
+Variáveis de ambiente opcionais do servidor (`backend/`):
+- `GEMINI_API_KEY` ou `OPENAI_API_KEY`: ativa o conector HTTP real para Gemini 2.5 Flash ou GPT-4o-mini com payload Zero-PII e validação de JSON Schema (fallback determinístico automático em `< 3s` se ausente).
+- `WHATSAPP_API_URL` e `WHATSAPP_API_TOKEN`: ativa o disparo HTTP real nos alertas matinais (modo `dry_run` auditável por padrão).
+- `PREFLUX_CRON_SECRET`: protege as rotas agendadas `POST /api/alerts/morning-digest` e `POST /api/outcomes/measure`.
 
 ### Opção 3 — GitHub Pages (Link público na web)
 O repositório já conta com o workflow [`.github/workflows/deploy-pages.yml`](.github/workflows/deploy-pages.yml) preparado:
@@ -86,11 +91,15 @@ Todos os comandos abaixo foram verificados e devem rodar com código `0`:
 # Verificar tipagem TypeScript
 pnpm typecheck
 
-# Executar testes automatizados do frontend e motor (11 testes)
+# Executar testes automatizados do frontend, motor e Relatório Executivo PDF (12 testes)
 pnpm test
 
-# Executar testes automatizados do backend FastAPI (6 suítes: FEBRABAN, OFX, Auth RLS, Engine, Endpoints)
+# Executar testes automatizados do backend FastAPI (9 suítes: FEBRABAN, OFX, Auth RLS, Walk-Forward + Monte Carlo 2000, LLM Zero-PII/Guardrails, Alertas WhatsApp e Aferição D+15)
 pnpm test:api
+
+# Executar jobs agendados via CLI (Alertas Matinais WhatsApp e Aferição D+15 do Data Flywheel)
+python3 -m backend.jobs morning-digest
+python3 -m backend.jobs measure-outcomes
 
 # Gerar build de produção padrão em dist/
 pnpm build

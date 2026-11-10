@@ -123,6 +123,26 @@ def init_db(db_path: Optional[str] = None) -> None:
                 notes TEXT NOT NULL DEFAULT '',
                 created_at INTEGER NOT NULL
             );
+
+            CREATE TABLE IF NOT EXISTS history_daily (
+                company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+                day_date TEXT NOT NULL,
+                inflow REAL NOT NULL DEFAULT 0.0,
+                outflow REAL NOT NULL DEFAULT 0.0,
+                net_flow REAL NOT NULL DEFAULT 0.0,
+                PRIMARY KEY (company_id, day_date)
+            );
+
+            CREATE TABLE IF NOT EXISTS alert_log (
+                company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+                alert_date TEXT NOT NULL,
+                min_date TEXT NOT NULL,
+                min_balance REAL NOT NULL,
+                channel TEXT NOT NULL DEFAULT 'whatsapp',
+                status TEXT NOT NULL DEFAULT 'dry_run',
+                created_at INTEGER NOT NULL,
+                PRIMARY KEY (company_id, alert_date)
+            );
             """
         )
     conn.close()
@@ -317,6 +337,18 @@ def get_company_state(company_id: str, user_id: str, db_path: Optional[str] = No
             (company_id,),
         ).fetchall()
     ]
+    daily_history = [
+        {
+            "date": r["day_date"],
+            "inflow": r["inflow"],
+            "outflow": r["outflow"],
+            "netFlow": r["net_flow"],
+        }
+        for r in conn.execute(
+            "SELECT day_date, inflow, outflow, net_flow FROM history_daily WHERE company_id = ? ORDER BY day_date ASC",
+            (company_id,),
+        ).fetchall()
+    ]
     conn.close()
 
     coverage_mode = "full_cash" if len(bills) > 0 else "sales_only"
@@ -337,6 +369,7 @@ def get_company_state(company_id: str, user_id: str, db_path: Optional[str] = No
         "entries": entries,
         "paid": paid,
         "outcomes": outcomes,
+        "dailyHistory": daily_history,
     }
 
 
@@ -415,3 +448,135 @@ def upsert_company_profile(
                 )
     conn.close()
     return get_company_state(company_id, user_id, db_path=db_path)
+
+
+def upsert_history_daily(
+    company_id: str,
+    daily_rows: List[Dict[str, Any]],
+    db_path: Optional[str] = None,
+) -> int:
+    """Persiste agregados diários de entradas/saídas importados (.OFX/.CSV) sem duplicar ledger_entries."""
+    if not daily_rows:
+        return 0
+    conn = get_connection(db_path)
+    count = 0
+    with conn:
+        for row in daily_rows:
+            day_date = str(row.get("date") or "").strip()[:10]
+            if not day_date:
+                continue
+            inflow = float(row.get("inflow") or 0.0)
+            outflow = float(row.get("outflow") or 0.0)
+            net_flow = float(row.get("netFlow", inflow - outflow))
+            conn.execute(
+                """
+                INSERT INTO history_daily (company_id, day_date, inflow, outflow, net_flow)
+                VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(company_id, day_date) DO UPDATE SET
+                    inflow = excluded.inflow,
+                    outflow = excluded.outflow,
+                    net_flow = excluded.net_flow
+                """,
+                (company_id, day_date, inflow, outflow, net_flow),
+            )
+            count += 1
+    conn.close()
+    return count
+
+
+def get_history_daily(company_id: str, db_path: Optional[str] = None) -> List[Dict[str, Any]]:
+    conn = get_connection(db_path)
+    rows = conn.execute(
+        "SELECT day_date, inflow, outflow, net_flow FROM history_daily WHERE company_id = ? ORDER BY day_date ASC",
+        (company_id,),
+    ).fetchall()
+    conn.close()
+    return [
+        {
+            "date": r["day_date"],
+            "inflow": r["inflow"],
+            "outflow": r["outflow"],
+            "netFlow": r["net_flow"],
+        }
+        for r in rows
+    ]
+
+
+def segment_outcome_stats(
+    segment: Optional[str] = None,
+    db_path: Optional[str] = None,
+) -> Dict[str, Any]:
+    """
+    Calcula estatísticas agregadas e anonimizadas (Zero-PII) da tabela `action_outcomes`
+    por opção de ação e segmento, alimentando o RAG Setorial do Copiloto Híbrido.
+    """
+    conn = get_connection(db_path)
+    if segment:
+        rows = conn.execute(
+            "SELECT option_id, status, min_balance_before, estimated_effect, realized_balance_d15 FROM action_outcomes WHERE segment = ?",
+            (segment,),
+        ).fetchall()
+    else:
+        rows = conn.execute(
+            "SELECT option_id, status, min_balance_before, estimated_effect, realized_balance_d15 FROM action_outcomes"
+        ).fetchall()
+    conn.close()
+
+    by_opt: Dict[str, Dict[str, Any]] = {}
+    for r in rows:
+        oid = str(r["option_id"])
+        bucket = by_opt.setdefault(
+            oid,
+            {
+                "optionId": oid,
+                "totalCommitted": 0,
+                "measuredCount": 0,
+                "successCount": 0,
+                "sumEstimated": 0.0,
+                "sumRealizedDelta": 0.0,
+            },
+        )
+        bucket["totalCommitted"] += 1
+        bucket["sumEstimated"] += float(r["estimated_effect"] or 0.0)
+        st = str(r["status"] or "committed")
+        if st in ("measured_success", "measured_neutral"):
+            bucket["measuredCount"] += 1
+            if st == "measured_success":
+                bucket["successCount"] += 1
+            if r["realized_balance_d15"] is not None:
+                bucket["sumRealizedDelta"] += float(r["realized_balance_d15"]) - float(r["min_balance_before"] or 0.0)
+
+    formatted: Dict[str, Dict[str, Any]] = {}
+    for oid, b in by_opt.items():
+        mc = b["measuredCount"]
+        tc = b["totalCommitted"]
+        formatted[oid] = {
+            "optionId": oid,
+            "totalCommitted": tc,
+            "measuredCount": mc,
+            "successCount": b["successCount"],
+            "successRate": round(b["successCount"] / mc, 3) if mc > 0 else None,
+            "avgEstimatedEffect": round(b["sumEstimated"] / tc, 2) if tc > 0 else 0.0,
+            "avgRealizedDelta": round(b["sumRealizedDelta"] / mc, 2) if mc > 0 else None,
+        }
+
+    return {
+        "segment": segment or "all",
+        "totalRecords": len(rows),
+        "byOption": formatted,
+    }
+
+
+def list_all_companies_for_jobs(db_path: Optional[str] = None) -> List[Dict[str, Any]]:
+    """Lista empresas e contatos vinculados para execução dos jobs proativos (alertas matinais)."""
+    conn = get_connection(db_path)
+    rows = conn.execute(
+        """
+        SELECT c.id AS company_id, c.owner_user_id AS user_id, u.contact AS contact
+        FROM companies c
+        JOIN users u ON u.id = c.owner_user_id
+        ORDER BY c.updated_at DESC
+        """
+    ).fetchall()
+    conn.close()
+    return [dict(r) for r in rows]

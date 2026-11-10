@@ -89,6 +89,28 @@ CREATE TABLE IF NOT EXISTS public.action_outcomes (
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+-- 7. Histórico Diário Agregado (Treinamento Walk-Forward RandomForest + Resíduos Monte Carlo)
+CREATE TABLE IF NOT EXISTS public.history_daily (
+    company_id UUID NOT NULL REFERENCES public.companies(id) ON DELETE CASCADE,
+    day_date DATE NOT NULL,
+    inflow NUMERIC(14, 2) NOT NULL DEFAULT 0,
+    outflow NUMERIC(14, 2) NOT NULL DEFAULT 0,
+    net_flow NUMERIC(14, 2) NOT NULL DEFAULT 0,
+    PRIMARY KEY (company_id, day_date)
+);
+
+-- 8. Log de Alertas Proativos Matinais (Deduplicação Diária WhatsApp)
+CREATE TABLE IF NOT EXISTS public.alert_log (
+    company_id UUID NOT NULL REFERENCES public.companies(id) ON DELETE CASCADE,
+    alert_date DATE NOT NULL,
+    min_date DATE NOT NULL,
+    min_balance NUMERIC(14, 2) NOT NULL,
+    channel TEXT NOT NULL DEFAULT 'whatsapp',
+    status TEXT NOT NULL DEFAULT 'dry_run',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (company_id, alert_date)
+);
+
 -- =============================================================================
 -- HABILITAÇÃO DE ROW LEVEL SECURITY (RLS)
 -- =============================================================================
@@ -97,6 +119,8 @@ ALTER TABLE public.bills ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.ledger_entries ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.paid_records ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.action_outcomes ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.history_daily ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.alert_log ENABLE ROW LEVEL SECURITY;
 
 -- Políticas de isolamento por proprietário (auth.uid())
 CREATE POLICY tenant_isolation_companies ON public.companies
@@ -118,6 +142,16 @@ CREATE POLICY tenant_isolation_paid ON public.paid_records
     );
 
 CREATE POLICY tenant_isolation_outcomes ON public.action_outcomes
+    FOR ALL USING (
+        company_id IN (SELECT id FROM public.companies WHERE owner_user_id = auth.uid())
+    );
+
+CREATE POLICY tenant_isolation_history_daily ON public.history_daily
+    FOR ALL USING (
+        company_id IN (SELECT id FROM public.companies WHERE owner_user_id = auth.uid())
+    );
+
+CREATE POLICY tenant_isolation_alert_log ON public.alert_log
     FOR ALL USING (
         company_id IN (SELECT id FROM public.companies WHERE owner_user_id = auth.uid())
     );

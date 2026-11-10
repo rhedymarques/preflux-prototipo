@@ -19,6 +19,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
+from .alerts import measure_d15_action_outcomes, run_morning_whatsapp_digest
 from .calendar_br import build_regime_bills
 from .db import (
     create_otp_code,
@@ -26,7 +27,9 @@ from .db import (
     get_connection,
     get_session_context,
     init_db,
+    segment_outcome_stats,
     upsert_company_profile,
+    upsert_history_daily,
     verify_otp_and_create_session,
 )
 from .engine import generate_mvp_forecast
@@ -35,8 +38,8 @@ from .parsers import parse_csv_backend, parse_ofx
 
 app = FastAPI(
     title="Preflux MVP API",
-    version="2.1.0",
-    description="Backend Multi-Tenant FastAPI + Motor Analítico FEBRABAN + Ingestão OFX/CSV + Data Flywheel IA",
+    version="2.2.0",
+    description="Backend Multi-Tenant FastAPI + Walk-Forward RF / Monte Carlo (2.000) + Copiloto Híbrido IA + Alertas WhatsApp",
 )
 
 app.add_middleware(
@@ -122,14 +125,30 @@ class OutcomeCreate(BaseModel):
     notes: Optional[str] = ""
 
 
+class OutcomeMeasureRequest(BaseModel):
+    nowTimestamp: Optional[int] = None
+    horizonDays: int = 15
+
+
 # =============================================================================
-# Dependência de Autenticação Multi-Tenant
+# Dependência de Autenticação Multi-Tenant e Helpers
 # =============================================================================
 def require_auth(authorization: Optional[str] = Header(default=None)) -> Dict[str, str]:
     ctx = get_session_context(authorization)
     if not ctx:
         raise HTTPException(status_code=401, detail="Sessão inválida ou expirada. Faça login novamente.")
     return ctx
+
+
+def _verify_cron_secret(x_cron_secret: Optional[str]) -> None:
+    expected = os.environ.get("PREFLUX_CRON_SECRET", "").strip()
+    if expected and (x_cron_secret or "").strip() != expected:
+        raise HTTPException(status_code=403, detail="Chave PREFLUX_CRON_SECRET inválida para job agendado.")
+
+
+def _forecast_with_rag(state: Dict[str, Any]) -> Dict[str, Any]:
+    rag = segment_outcome_stats(state.get("segment"))
+    return generate_mvp_forecast(state, rag_stats=rag)
 
 
 # =============================================================================
@@ -140,9 +159,10 @@ def health_check() -> Dict[str, Any]:
     return {
         "status": "ok",
         "service": "preflux-mvp-api",
-        "version": "2.1.0",
+        "version": "2.2.0",
         "database": "sqlite-local-rls-ready",
         "aiStage": "stage_1_hybrid_copilot",
+        "monteCarloPaths": 2000,
     }
 
 
@@ -180,7 +200,7 @@ def verify_login_code(body: AuthVerifyRequest) -> Dict[str, Any]:
     )
     if not session:
         raise HTTPException(status_code=400, detail="Código inválido ou expirado.")
-    forecast_bundle = generate_mvp_forecast(session["company"])
+    forecast_bundle = _forecast_with_rag(session["company"])
     return {
         "ok": True,
         "token": session["token"],
@@ -199,7 +219,7 @@ def get_current_session(ctx: Dict[str, str] = Depends(require_auth)) -> Dict[str
         "ok": True,
         "user": {"id": ctx["user_id"], "contact": ctx["contact"]},
         "company": state,
-        "mvpForecast": generate_mvp_forecast(state),
+        "mvpForecast": _forecast_with_rag(state),
     }
 
 
@@ -222,7 +242,7 @@ def read_company(ctx: Dict[str, str] = Depends(require_auth)) -> Dict[str, Any]:
         raise HTTPException(status_code=404, detail="Empresa não encontrada.")
     return {
         "company": state,
-        "mvpForecast": generate_mvp_forecast(state),
+        "mvpForecast": _forecast_with_rag(state),
     }
 
 
@@ -240,7 +260,7 @@ def update_company(
     return {
         "ok": True,
         "company": state,
-        "mvpForecast": generate_mvp_forecast(state),
+        "mvpForecast": _forecast_with_rag(state),
     }
 
 
@@ -252,6 +272,8 @@ def wipe_company_data(ctx: Dict[str, str] = Depends(require_auth)) -> Dict[str, 
         conn.execute("DELETE FROM ledger_entries WHERE company_id = ?", (ctx["company_id"],))
         conn.execute("DELETE FROM paid_records WHERE company_id = ?", (ctx["company_id"],))
         conn.execute("DELETE FROM action_outcomes WHERE company_id = ?", (ctx["company_id"],))
+        conn.execute("DELETE FROM history_daily WHERE company_id = ?", (ctx["company_id"],))
+        conn.execute("DELETE FROM alert_log WHERE company_id = ?", (ctx["company_id"],))
     conn.close()
     state = get_company_state(ctx["company_id"], ctx["user_id"])
     return {"ok": True, "company": state}
@@ -274,6 +296,8 @@ def import_ofx_statement(
     if ctx and body.persistToCompany:
         current = get_company_state(ctx["company_id"], ctx["user_id"])
         if current:
+            if parsed.get("dailyHistory"):
+                upsert_history_daily(ctx["company_id"], parsed["dailyHistory"])
             update_payload: Dict[str, Any] = {
                 "source": "file",
                 "historyDays": max(int(current.get("historyDays", 14)), int(parsed.get("historyDaysObserved", 14))),
@@ -290,7 +314,7 @@ def import_ofx_statement(
         "ok": True,
         "parsed": parsed,
         "company": updated_state,
-        "mvpForecast": generate_mvp_forecast(updated_state) if updated_state else None,
+        "mvpForecast": _forecast_with_rag(updated_state) if updated_state else None,
     }
 
 
@@ -308,6 +332,8 @@ def import_csv_sheet(
     if ctx and body.persistToCompany:
         current = get_company_state(ctx["company_id"], ctx["user_id"])
         if current:
+            if parsed.get("dailyHistory"):
+                upsert_history_daily(ctx["company_id"], parsed["dailyHistory"])
             update_payload: Dict[str, Any] = {
                 "source": "file",
                 "historyDays": max(int(current.get("historyDays", 14)), int(parsed.get("historyDaysObserved", 14))),
@@ -322,7 +348,7 @@ def import_csv_sheet(
         "ok": True,
         "parsed": parsed,
         "company": updated_state,
-        "mvpForecast": generate_mvp_forecast(updated_state) if updated_state else None,
+        "mvpForecast": _forecast_with_rag(updated_state) if updated_state else None,
     }
 
 
@@ -361,7 +387,7 @@ def add_ledger_entry(
         )
     conn.close()
     state = get_company_state(ctx["company_id"], ctx["user_id"])
-    return {"ok": True, "company": state, "mvpForecast": generate_mvp_forecast(state)}
+    return {"ok": True, "company": state, "mvpForecast": _forecast_with_rag(state) if state else None}
 
 
 @app.delete("/api/ledger/entries/{entry_id}")
@@ -377,7 +403,7 @@ def remove_ledger_entry(
         )
     conn.close()
     state = get_company_state(ctx["company_id"], ctx["user_id"])
-    return {"ok": True, "company": state, "mvpForecast": generate_mvp_forecast(state)}
+    return {"ok": True, "company": state, "mvpForecast": _forecast_with_rag(state) if state else None}
 
 
 @app.post("/api/ledger/paid")
@@ -393,7 +419,7 @@ def mark_payable_paid(
         )
     conn.close()
     state = get_company_state(ctx["company_id"], ctx["user_id"])
-    return {"ok": True, "company": state, "mvpForecast": generate_mvp_forecast(state)}
+    return {"ok": True, "company": state, "mvpForecast": _forecast_with_rag(state) if state else None}
 
 
 @app.delete("/api/ledger/paid/{payable_id}")
@@ -409,11 +435,11 @@ def unmark_payable_paid(
         )
     conn.close()
     state = get_company_state(ctx["company_id"], ctx["user_id"])
-    return {"ok": True, "company": state, "mvpForecast": generate_mvp_forecast(state)}
+    return {"ok": True, "company": state, "mvpForecast": _forecast_with_rag(state) if state else None}
 
 
 # =============================================================================
-# Rotas do Data Flywheel (Feedback de Recomendações para IA Própria)
+# Rotas do Data Flywheel (Feedback de Recomendações, Aferição D+15 e Alertas)
 # =============================================================================
 @app.post("/api/outcomes")
 def record_action_outcome(
@@ -456,3 +482,29 @@ def record_action_outcome(
         "status": "committed",
         "message": "Decisão registrada no ciclo de aprendizado da Preflux (Data Flywheel).",
     }
+
+
+@app.get("/api/outcomes/stats")
+def get_outcome_stats(segment: Optional[str] = None) -> Dict[str, Any]:
+    """Retorna estatísticas agregadas e anonimizadas (Zero-PII) de eficácia em D+15 por segmento."""
+    return segment_outcome_stats(segment=segment)
+
+
+@app.post("/api/outcomes/measure")
+def trigger_d15_outcome_measurement(
+    body: Optional[OutcomeMeasureRequest] = None,
+    x_cron_secret: Optional[str] = Header(default=None),
+) -> Dict[str, Any]:
+    """Job agendado para aferição empírica D+15 das decisões tomadas (`measured_success` vs `measured_neutral`)."""
+    _verify_cron_secret(x_cron_secret)
+    req = body or OutcomeMeasureRequest()
+    return measure_d15_action_outcomes(now_ts=req.nowTimestamp, horizon_days=req.horizonDays)
+
+
+@app.post("/api/alerts/morning-digest")
+def trigger_morning_whatsapp_digest(
+    x_cron_secret: Optional[str] = Header(default=None),
+) -> Dict[str, Any]:
+    """Job agendado matinal para disparo de alertas proativos de caixa via WhatsApp (janela de 15 dias)."""
+    _verify_cron_secret(x_cron_secret)
+    return run_morning_whatsapp_digest()

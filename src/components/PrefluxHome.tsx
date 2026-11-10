@@ -4,6 +4,7 @@ import {
   ArrowRight,
   ChevronDown,
   ChevronRight,
+  FileText,
   Info,
   Lightbulb,
   Sparkles,
@@ -25,6 +26,7 @@ import {
   formatSignedBRL,
 } from "../lib/format";
 import { summarize } from "../lib/forecast";
+import { printExecutivePdfReport } from "../lib/report";
 import {
   INSTALLMENT_STEPS,
   installmentDailyDelta,
@@ -359,6 +361,20 @@ export function PrefluxHome({
           <span className="font-semibold text-ink">{formatPercent(summary.probNegativeAtMin)}</span>
           .
         </p>
+        <button
+          type="button"
+          onClick={() =>
+            printExecutivePdfReport({
+              business,
+              horizon,
+              activeOptionOverlays,
+            })
+          }
+          className="mt-3 flex min-h-11 w-full items-center justify-center gap-2 rounded-full border border-primary/30 bg-surface-2 px-3.5 text-xs font-semibold text-primary transition hover:bg-surface-3"
+        >
+          <FileText aria-hidden className="size-4 shrink-0" />
+          Exportar Relatório Executivo de Caixa (PDF · 1 pág.)
+        </button>
       </Card>
 
       {/* 6. Motivos */}

@@ -100,11 +100,23 @@ def parse_Numeric_brl(raw: str) -> float:
         return 0.0
 
 
+def _normalize_iso_date(raw: str) -> str:
+    """Normaliza datas 'YYYY-MM-DD' ou 'DD/MM/YYYY' para 'YYYY-MM-DD'."""
+    s = (raw or "").strip()
+    m_iso = re.match(r"^(\d{4})-(\d{2})-(\d{2})", s)
+    if m_iso:
+        return f"{m_iso.group(1)}-{m_iso.group(2)}-{m_iso.group(3)}"
+    m_br = re.match(r"^(\d{2})/(\d{2})/(\d{4})", s)
+    if m_br:
+        return f"{m_br.group(3)}-{m_br.group(2)}-{m_br.group(1)}"
+    return "2026-09-15"
+
+
 def parse_ofx(content: str, file_name: str = "extrato.ofx") -> Dict[str, Any]:
     """
     Parser Universal de arquivos .OFX (Itaú, Bradesco, BB, Santander, Caixa, Nubank PJ, Inter, Cora, Sicredi, Stone).
     Extrai saldo final (<LEDGERBAL>), transações (<STMTTRN>), identifica liquidações de adquirentes
-    para prevenção de dupla contagem e infere compromissos recorrentes.
+    para prevenção de dupla contagem, infere compromissos recorrentes e agrega histórico diário.
     """
     if not content or ("<OFX" not in content.upper() and "<STMTTRN>" not in content.upper()):
         return {
@@ -140,6 +152,7 @@ def parse_ofx(content: str, file_name: str = "extrato.ofx") -> Dict[str, Any]:
     acquirer_settlement_total = 0.0
     acquirer_settlement_count = 0
     bills_map: Dict[str, Dict[str, Any]] = {}
+    daily_agg: Dict[str, Dict[str, float]] = {}
     unique_dates = set()
 
     for idx, block in enumerate(trn_blocks):
@@ -159,10 +172,12 @@ def parse_ofx(content: str, file_name: str = "extrato.ofx") -> Dict[str, Any]:
         is_out = signed_amt < 0 or trn_type in ("DEBIT", "PAYMENT", "FEE", "XFER_OUT")
         amount = abs(signed_amt)
         unique_dates.add(dt_posted)
+        day_bucket = daily_agg.setdefault(dt_posted, {"inflow": 0.0, "outflow": 0.0})
 
         acquirer_flag = (not is_out) and is_acquirer_settlement(clean_desc)
         if is_out:
             total_outflow += amount
+            day_bucket["outflow"] += amount
             day_num = int(dt_posted.split("-")[2])
             bill_label = re.sub(r"^(PAGTO|BOLETO|DEB\s*AUT|PIX\s*ENVIADO)\s*[-:]?\s*", "", clean_desc, flags=re.IGNORECASE).strip() or clean_desc
             bill_key = f"{bill_label[:28]}-{day_num}"
@@ -177,6 +192,7 @@ def parse_ofx(content: str, file_name: str = "extrato.ofx") -> Dict[str, Any]:
                 }
         else:
             total_inflow += amount
+            day_bucket["inflow"] += amount
             if acquirer_flag:
                 acquirer_settlement_total += amount
                 acquirer_settlement_count += 1
@@ -203,6 +219,16 @@ def parse_ofx(content: str, file_name: str = "extrato.ofx") -> Dict[str, Any]:
     for b in sorted_bills:
         b["amount"] = round(b["amount"])
 
+    daily_history = [
+        {
+            "date": d,
+            "inflow": round(vals["inflow"], 2),
+            "outflow": round(vals["outflow"], 2),
+            "netFlow": round(vals["inflow"] - vals["outflow"], 2),
+        }
+        for d, vals in sorted(daily_agg.items())
+    ]
+
     # Estima faturamento mensal com base no horizonte de dias observado no extrato
     days_span = max(1, len(unique_dates))
     estimated_monthly_sales = round(total_inflow * (30.0 / min(30, max(7, days_span)))) if total_inflow > 0 else 0
@@ -224,6 +250,7 @@ def parse_ofx(content: str, file_name: str = "extrato.ofx") -> Dict[str, Any]:
         "estimatedMonthlySales": estimated_monthly_sales,
         "coverageMode": coverage_mode,
         "bills": sorted_bills,
+        "dailyHistory": daily_history,
         "sampleEntries": transactions[:8],
     }
 
@@ -271,6 +298,7 @@ def parse_csv_backend(text: str, file_name: str = "planilha.csv") -> Dict[str, A
     valid_rows = 0
     acquirer_count = 0
     bills_map: Dict[str, Dict[str, Any]] = {}
+    daily_agg: Dict[str, Dict[str, float]] = {}
     sample_entries: List[Dict[str, Any]] = []
     unique_dates = set()
 
@@ -298,10 +326,13 @@ def parse_csv_backend(text: str, file_name: str = "planilha.csv") -> Dict[str, A
         )
         clean_desc = sanitize_description_lgpd(raw_desc)
         unique_dates.add(raw_date)
+        iso_dt = _normalize_iso_date(raw_date)
+        day_bucket = daily_agg.setdefault(iso_dt, {"inflow": 0.0, "outflow": 0.0})
         acquirer_flag = (not is_out) and is_acquirer_settlement(clean_desc)
 
         if is_out:
             total_outflow += amt
+            day_bucket["outflow"] += amt
             m_iso = re.match(r"^\d{4}-\d{2}-(\d{2})$", raw_date.strip())
             m_br = re.match(r"^(\d{2})/\d{2}/\d{4}$", raw_date.strip())
             day_num = int(m_iso.group(1)) if m_iso else (int(m_br.group(1)) if m_br else 15)
@@ -318,6 +349,7 @@ def parse_csv_backend(text: str, file_name: str = "planilha.csv") -> Dict[str, A
                 }
         else:
             total_inflow += amt
+            day_bucket["inflow"] += amt
             if acquirer_flag:
                 acquirer_count += 1
 
@@ -344,6 +376,16 @@ def parse_csv_backend(text: str, file_name: str = "planilha.csv") -> Dict[str, A
     for b in sorted_bills:
         b["amount"] = round(b["amount"])
 
+    daily_history = [
+        {
+            "date": d,
+            "inflow": round(vals["inflow"], 2),
+            "outflow": round(vals["outflow"], 2),
+            "netFlow": round(vals["inflow"] - vals["outflow"], 2),
+        }
+        for d, vals in sorted(daily_agg.items())
+    ]
+
     estimated_monthly_sales = round(total_inflow * 4.3) if (0 < valid_rows <= 7 and total_inflow > 0) else round(total_inflow)
     coverage_mode = "full_cash" if (total_outflow > 0 and len(sorted_bills) > 0) else "sales_only"
 
@@ -359,5 +401,6 @@ def parse_csv_backend(text: str, file_name: str = "planilha.csv") -> Dict[str, A
         "estimatedMonthlySales": estimated_monthly_sales,
         "coverageMode": coverage_mode,
         "bills": sorted_bills,
+        "dailyHistory": daily_history,
         "sampleEntries": sample_entries,
     }
