@@ -44,6 +44,10 @@ export interface DailyHistoryRow {
   date: string;
   inflow: number;
   outflow: number;
+  /** Todas as saídas do dia, inclusive as que viraram contas fixas. */
+  rawOutflow?: number;
+  /** Quanto de cada conta identificada na importação saiu neste dia (chave = `importedBillKeys`). */
+  billOutflows?: Record<string, number>;
 }
 
 /** Linha de um extrato ou planilha importados, exibida no Caixa como histórico real. */
@@ -71,22 +75,110 @@ export function aggregateDailyHistory(
   rows: { date: string; amount: number; isOut: boolean; billKey?: string }[],
   billKeys: Set<string>,
 ): DailyHistoryRow[] {
-  const byDate = new Map<string, DailyHistoryRow>();
+  const cents = (v: number) => Math.round(v * 100) / 100;
+  const byDate = new Map<
+    string,
+    { inflow: number; outflow: number; raw: number; bills: Record<string, number> }
+  >();
   for (const r of rows) {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(r.date)) continue;
-    const row = byDate.get(r.date) ?? { date: r.date, inflow: 0, outflow: 0 };
+    const row = byDate.get(r.date) ?? { inflow: 0, outflow: 0, raw: 0, bills: {} };
     if (!r.isOut) row.inflow += r.amount;
-    else if (!(r.billKey && billKeys.has(r.billKey))) row.outflow += r.amount;
+    else {
+      row.raw += r.amount;
+      if (r.billKey && billKeys.has(r.billKey))
+        row.bills[r.billKey] = (row.bills[r.billKey] ?? 0) + r.amount;
+      else row.outflow += r.amount;
+    }
     byDate.set(r.date, row);
   }
-  return [...byDate.values()]
-    .sort((a, b) => a.date.localeCompare(b.date))
+  return [...byDate.entries()]
+    .sort((a, b) => a[0].localeCompare(b[0]))
     .slice(-MAX_DAILY_HISTORY_ROWS)
-    .map((r) => ({
-      date: r.date,
-      inflow: Math.round(r.inflow * 100) / 100,
-      outflow: Math.round(r.outflow * 100) / 100,
-    }));
+    .map(([date, r]) => {
+      const out: DailyHistoryRow = {
+        date,
+        inflow: cents(r.inflow),
+        outflow: cents(r.outflow),
+        rawOutflow: cents(r.raw),
+      };
+      const keys = Object.keys(r.bills);
+      if (keys.length)
+        out.billOutflows = Object.fromEntries(keys.map((k) => [k, cents(r.bills[k])]));
+      return out;
+    });
+}
+
+/**
+ * Histórico diário com a classificação das contas *atuais*: uma saída só fica fora do histórico
+ * operacional enquanto a conta identificada na importação continuar cadastrada. Se o lojista
+ * remover uma dessas contas, as saídas dela voltam a contar como despesa do dia a dia (e vice-versa
+ * deixam de contar duas vezes). Linhas antigas, sem o detalhamento, seguem como vieram.
+ */
+export function dailyHistoryForBills(
+  history: DailyHistoryRow[] | undefined,
+  importedBillKeys: Record<string, string> | undefined,
+  bills: CustomBill[],
+): { date: string; inflow: number; outflow: number }[] | undefined {
+  if (!history) return undefined;
+  const activeKeys = new Set(
+    bills
+      .filter((b) => b.amount > 0 && importedBillKeys?.[b.id])
+      .map((b) => importedBillKeys![b.id]),
+  );
+  return history.map((row) => {
+    if (row.rawOutflow === undefined) return { date: row.date, inflow: row.inflow, outflow: row.outflow };
+    const asBills = Object.entries(row.billOutflows ?? {})
+      .filter(([key]) => activeKeys.has(key))
+      .reduce((sum, [, v]) => sum + v, 0);
+    return {
+      date: row.date,
+      inflow: row.inflow,
+      outflow: Math.round(Math.max(0, row.rawOutflow - asBills) * 100) / 100,
+    };
+  });
+}
+
+const isSaleLine = (t: ImportedTransaction) =>
+  t.amount > 0 &&
+  /vend/.test(
+    `${t.category} ${t.description}`
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .toLowerCase(),
+  );
+
+/**
+ * Vendas por dia a partir de uma planilha importada: só linhas de entrada identificadas como
+ * venda (categoria ou descrição). Entradas de extrato bancário (liquidação de maquininha,
+ * transferências) são recebimentos, não vendas do dia, e ficam de fora.
+ * Exige ao menos 7 dias cobertos e 3 dias com vendas; devolve no máximo os últimos 30 dias,
+ * terminando hoje (dias sem venda registrada ficam com zero).
+ */
+export function importedDailySales(
+  transactions: ImportedTransaction[],
+  today: string,
+): { date: string; total: number; count: number }[] | null {
+  const windowStart = isoAddDays(today, -29);
+  const sales = transactions.filter(
+    (t) => t.origin === "planilha" && t.date >= windowStart && t.date <= today && isSaleLine(t),
+  );
+  const byDate = new Map<string, { total: number; count: number }>();
+  for (const t of sales) {
+    const day = byDate.get(t.date) ?? { total: 0, count: 0 };
+    day.total += t.amount;
+    day.count += 1;
+    byDate.set(t.date, day);
+  }
+  if (byDate.size < 3) return null;
+  const first = [...byDate.keys()].sort()[0];
+  const start = first;
+  const out: { date: string; total: number; count: number }[] = [];
+  for (let d = start; d <= today; d = isoAddDays(d, 1)) {
+    const day = byDate.get(d);
+    out.push({ date: d, total: Math.round((day?.total ?? 0) * 100) / 100, count: day?.count ?? 0 });
+  }
+  return out.length >= 7 ? out : null;
 }
 
 export interface CustomProfile {
@@ -113,6 +205,8 @@ export interface CustomProfile {
   dailyHistory?: DailyHistoryRow[];
   /** Linhas do último extrato/planilha importado, guardadas só neste dispositivo. */
   importedTransactions?: ImportedTransaction[];
+  /** Conta identificada na importação (id) → chave usada em `DailyHistoryRow.billOutflows`. */
+  importedBillKeys?: Record<string, string>;
   bills: CustomBill[];
 }
 
@@ -388,6 +482,11 @@ export function buildCustomBusiness(
       from: imported.reduce((min, t) => (t.date < min ? t.date : min), today),
       count: imported.length,
     };
+    const realSales = importedDailySales(imported, today);
+    if (realSales) {
+      data.dailySales = realSales;
+      data.importedSales = { from: realSales[0].date, days: realSales.length };
+    }
   }
   return { business, data };
 }

@@ -26,6 +26,8 @@ export interface OfxParseResult {
   bills: CustomBill[];
   /** Totais diários (sem as saídas que viraram contas fixas), para o modelo do servidor. */
   dailyHistory: DailyHistoryRow[];
+  /** Conta identificada (id) → chave das saídas dela em `dailyHistory[].billOutflows`. */
+  importedBillKeys: Record<string, string>;
   /** Todas as linhas válidas, mais recentes primeiro, para exibir no Caixa. */
   transactions: ImportedTransaction[];
   sampleEntries: Array<{
@@ -126,6 +128,7 @@ export function parseCustomOFX(content: string, fileName = "extrato.ofx"): OfxPa
     coverageMode: "sales_only",
     bills: [],
     dailyHistory: [],
+      importedBillKeys: {},
     transactions: [],
     sampleEntries: [],
   });
@@ -268,6 +271,7 @@ export function parseCustomOFX(content: string, fileName = "extrato.ofx"): OfxPa
     coverageMode,
     bills,
     dailyHistory,
+    importedBillKeys: Object.fromEntries(topBills.map(([key], idx) => [`ofx-bill-${idx + 1}`, key])),
     transactions,
     sampleEntries: sampleEntries.slice(0, 8),
   };

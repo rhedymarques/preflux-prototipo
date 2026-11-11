@@ -76,10 +76,11 @@ export function Onboarding({
 
   // Resultado da última importação: totais diários (para o modelo) e linhas (para o Caixa).
   const [imported, setImported] = useState<
-    Pick<CustomProfile, "dailyHistory" | "importedTransactions" | "historyDays">
+    Pick<CustomProfile, "dailyHistory" | "importedTransactions" | "importedBillKeys" | "historyDays">
   >({
     dailyHistory: initialProfile?.dailyHistory,
     importedTransactions: initialProfile?.importedTransactions,
+    importedBillKeys: initialProfile?.importedBillKeys,
     historyDays: initialProfile?.historyDays,
   });
 
@@ -93,6 +94,7 @@ export function Onboarding({
     setImported({
       dailyHistory: res.dailyHistory,
       importedTransactions: res.transactions,
+      importedBillKeys: res.importedBillKeys,
       historyDays: Math.max(14, res.dailyHistory.length),
     });
     setSampleFileLoaded(
@@ -131,6 +133,7 @@ export function Onboarding({
     setImported({
       dailyHistory: res.dailyHistory,
       importedTransactions: res.transactions,
+      importedBillKeys: res.importedBillKeys,
       historyDays: Math.max(14, res.historyDaysObserved),
     });
     if (res.ledgerBalance !== null) {

@@ -34,7 +34,7 @@ Protótipo acadêmico de alta fidelidade (**UFSCar Labs · Inovathon**) da **Pre
    - **Caixa diário**: lançamento de entradas e saídas (incluindo *Delivery (app)* e *Crédito parcelado*), filtro por tipo (*Todos*, *Entradas*, *Saídas*), baixa e estorno de contas a pagar e exclusão de lançamentos manuais — atualizando instantaneamente o saldo e a curva de previsão de 60 dias.
 
 6. **Perfil, Conexões e Privacidade**:
-   - Edição rápida dos dados do negócio (nome, ramo, saldo inicial e faturamento mensal).
+   - Edição rápida dos dados do negócio (nome, ramo, saldo inicial, faturamento mensal, margem bruta e se as contas cadastradas cobrem todas as despesas fixas — sem esses dois, a previsão usa premissas sintéticas do segmento).
    - Simulação de conexões (*Maquininha A*, *Banco · Open Finance*, *App de Delivery* e *Planilha CSV*).
    - Exportação real da previsão de 60 dias em `.csv` e restauração completa dos dados iniciais da demonstração.
 
@@ -95,10 +95,10 @@ Todos os comandos abaixo foram verificados e devem rodar com código `0`:
 # Verificar tipagem TypeScript
 pnpm typecheck
 
-# Executar testes automatizados do frontend, motor, Relatório Executivo PDF, atalhos, curva do servidor, premissas compartilhadas, calendário bancário e data real (23 testes)
+# Executar testes automatizados do frontend, motor, Relatório Executivo PDF, atalhos, curva do servidor, premissas compartilhadas, calendário bancário e data real (27 testes)
 pnpm test
 
-# Executar testes automatizados do backend FastAPI (16 suítes: paridade do motor e do caixa com o app, calendário para qualquer ano, importação de extrato, data do cliente validada, premissas de custo compartilhadas com o frontend, FEBRABAN, OFX, Auth RLS, Walk-Forward + Monte Carlo 2000, LLM Zero-PII/Guardrails, Alertas WhatsApp e Aferição D+15)
+# Executar testes automatizados do backend FastAPI (18 suítes: mescla do caixa entre dois aparelhos, margem informada pelo lojista, paridade do motor e do caixa com o app, calendário para qualquer ano, importação de extrato, data do cliente validada, premissas de custo compartilhadas com o frontend, FEBRABAN, OFX, Auth RLS, Walk-Forward + Monte Carlo 2000, LLM Zero-PII/Guardrails, Alertas WhatsApp e Aferição D+15)
 pnpm test:api
 
 # Executar jobs agendados via CLI (Alertas Matinais WhatsApp e Aferição D+15 do Data Flywheel)

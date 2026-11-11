@@ -1,6 +1,6 @@
 # Handoff Técnico Completo — `preflux-prototipo`
 
-> **Última atualização:** Seção 3.11 — paridade exata entre app e servidor, datas reais no backend, caixa sincronizado e extrato importado chegando ao modelo.
+> **Última atualização:** Seção 3.12 — margem informada pelo lojista, mescla do caixa entre dispositivos, reclassificação do histórico importado e vendas reais na aba Vendas.
 > **Instrução para o próximo agente:** Leia este documento junto com [`AGENTS.md`](AGENTS.md), [`README.md`](README.md) e [`GUIA_DO_GRUPO.md`](GUIA_DO_GRUPO.md) antes de modificar o código.
 
 ---
@@ -229,6 +229,26 @@ Fecha as pendências deixadas pelas seções 3.9 e 3.10. Verificado com testes d
    - No Caixa de "Meu negócio", as linhas importadas substituem as movimentações de exemplo, com aviso, período de 30 dias e navegação até 90 dias atrás. Elas não alteram saldo nem curva (o saldo informado já as contém).
 5. **Defeito antigo corrigido (`AppScreens.tsx`, `App.tsx`)**: o botão de excluir na lista de movimentações cortava o final do identificador e não excluía nada desde o commit `6c3824f`, embora o aviso "Lançamento removido" aparecesse. Agora exclui, remove a baixa associada e não anuncia o que não fez.
 
+### 3.12. Margem Informada pelo Lojista, Mescla do Caixa entre Dispositivos, Reclassificação do Histórico e Vendas Reais
+Fecha as pendências da seção 3.11. Verificado com testes nos dois lados e em navegador (Chromium, 1366×768), inclusive com dois contextos de navegador logados na mesma conta.
+
+1. **Margem e despesas fixas informadas (`segmentPriors.ts`, `engine.py`, `customBusiness.ts`, `ProfileScreen.tsx`, `db.py`)**:
+   - `CustomProfile.grossMarginPct` (2–95%) substitui a margem bruta do segmento no custo variável; `fixedCostsComplete` faz a previsão não estimar despesas fixas além das contas cadastradas. A despesa fixa típica continua sendo a do segmento quando não declarada completa.
+   - Margem efetiva ≤ 28% bloqueia promoção no app e trava o diagnóstico de margem no servidor.
+   - Campos no formulário do Perfil (com a margem típica do segmento como referência), colunas `gross_margin_pct` e `fixed_costs_complete` no SQLite (migração automática) e no schema Postgres; `null` limpa a margem e volta à premissa do segmento.
+   - Paridade: `test_merchant_margin_and_fixed_costs_overrides` / "Margem e despesas fixas informadas pelo lojista".
+2. **Mescla do caixa entre dispositivos (`POST /api/ledger/merge`, `merge_company_ledger`, `src/lib/ledgerSync.ts`, `App.tsx`)**:
+   - Substitui o "último a gravar vence". Lançamentos: união por id; exclusões ficam em `ledger_tombstones` e nunca voltam. Baixas: por conta, vale a ação mais recente (`PaidRecord.markedAt` contra o instante em que a baixa foi desfeita).
+   - O app guarda em `preflux-ledger-pending` o que excluiu/desfez desde a última mescla, envia junto com o caixa e adota o resultado. Mescla a cada alteração (0,8 s), ao entrar, a cada minuto e ao voltar para a aba. Se o usuário alterar o caixa durante a mescla, o resultado é descartado e a próxima mescla resolve.
+   - `PUT /api/ledger` (substituição) continua existindo, mas o app não o usa mais. `DELETE /api/company` também apaga os registros de exclusão.
+   - Testes: `test_ledger_merge_between_two_devices` e "Mescla do caixa entre dispositivos". Em navegador: lançamentos de dois aparelhos se somam, a exclusão feita em um some do outro e a mescla periódica traz o lançamento do outro aparelho sem interação.
+3. **Histórico importado reclassificado pelas contas atuais (`customBusiness.ts`, `ofxParser.ts`, `csvParser.ts`, `apiClient.ts`)**:
+   - Cada linha de `dailyHistory` guarda `rawOutflow` e `billOutflows` (saídas de cada conta identificada); o perfil guarda `importedBillKeys` (conta → chave).
+   - `dailyHistoryForBills` recalcula o que vai ao servidor: as saídas de uma conta importada só ficam fora do histórico operacional enquanto ela continuar cadastrada. Remover ou zerar a conta no assistente devolve essas saídas ao dia a dia.
+4. **Aba Vendas com vendas reais (`importedDailySales`, `AppScreens.tsx`)**:
+   - Com planilha importada contendo linhas de venda (categoria ou descrição com "vend") em ao menos 3 dias dos últimos 30, "vendas por dia" e os KPIs passam a usar esses dados, com aviso. Entradas de extrato bancário ficam de fora (são recebimentos).
+   - KPIs só comparam com o período anterior quando ele está completo nos dados reais; caso contrário mostram "sem período anterior" (antes, a simulação inventava uma referência de −6%).
+
 ---
 
 ## 4. Como Visualizar e Verificar o Projeto
@@ -243,8 +263,8 @@ Todos os comandos abaixo devem passar com código de saída `0`:
 
 ```bash
 pnpm typecheck      # Verifica tipos TypeScript (tsc --noEmit)
-pnpm test           # Executa os 23 testes automatizados do frontend/motor/PDF/atalhos/paridade com o servidor/calendário/importação (tests/engine.test.ts)
-pnpm test:api       # Executa os 16 testes automatizados do backend FastAPI (backend/tests/test_mvp_backend.py)
+pnpm test           # Executa os 27 testes automatizados do frontend/motor/PDF/atalhos/paridade com o servidor/calendário/importação/mescla (tests/engine.test.ts)
+pnpm test:api       # Executa os 18 testes automatizados do backend FastAPI (backend/tests/test_mvp_backend.py)
 pnpm build          # Compila o bundle de produção em dist/ via Vite 8 (base: './')
 pnpm build:single   # Executa vite build + scripts/build-single.mjs gerando preflux_app.html
 ```
@@ -253,12 +273,11 @@ pnpm build:single   # Executa vite build + scripts/build-single.mjs gerando pref
 
 ## 5. O Que Continua Pendente / Próximos Passos (Fase 5 — Operação Externa e Piloto)
 
-0. **Pendências de produto em aberto (o que a seção 3.11 não resolveu)**:
-   - **Premissas por segmento** (`shared/segment_priors.json`): margem bruta, sobra típica, sazonalidade e dispersão são valores sintéticos definidos durante o desenvolvimento, não benchmarks. Precisam de revisão de quem conhece os segmentos (ou calibração com dados do piloto).
-   - **Aba Vendas de "Meu negócio"**: ritmo de vendas, formas de pagamento e produtos continuam simulados a partir do faturamento informado (sinalizado na tela). O extrato importado alimenta o Caixa e o modelo, não a aba Vendas.
-   - **Conflito entre dispositivos**: a sincronização do caixa é "o app manda o conjunto inteiro" (último a gravar vence). Dois dispositivos editando ao mesmo tempo podem sobrescrever um ao outro.
-   - **Importação antes do login**: os totais diários ficam no perfil e sobem no primeiro login; não há reenvio do arquivo original (ele nunca é guardado).
-   - **Classificação de contas no extrato**: as até 6 maiores saídas recorrentes viram contas fixas e saem do histórico operacional; se o usuário editar as contas depois, o histórico já enviado não é reclassificado até a próxima importação.
+0. **Pendências de produto em aberto (o que a seção 3.12 não resolveu)**:
+   - **Premissas por segmento** (`shared/segment_priors.json`) continuam sintéticas. Desde a seção 3.12 o lojista pode informar a própria margem bruta e declarar que as contas cadastradas são todas as despesas fixas, o que reduz a dependência delas; a sobra típica, a sazonalidade e a dispersão ainda precisam de revisão ou calibração com dados do piloto.
+   - **Aba Vendas**: com planilha importada, "vendas por dia" são reais; formas de pagamento, produtos e a estimativa "vender hoje não é receber hoje" seguem como estimativas do segmento. Extrato bancário (.OFX) não alimenta a aba, porque as entradas do banco são recebimentos, não vendas do dia.
+   - **Mescla do caixa**: os conflitos de baixa dependem do relógio de cada aparelho (`markedAt`); relógios muito errados podem fazer uma ação antiga vencer uma nova. Cada mescla recalcula a previsão completa no servidor (~0,4 s de CPU), o que pede atenção se houver muitos aparelhos ativos.
+   - **Rota de importação do servidor** (`POST /api/import/ofx|csv`): grava o histórico já classificado pelas contas da importação e não reclassifica se as contas mudarem depois. O app não usa essa rota (ele importa localmente e envia os totais já reclassificados).
    - Os 4 negócios de demonstração continuam 100% sintéticos locais, em 15/09/2026, e não passam pelo backend.
 
 1. **Configuração de Chaves Reais de Produção (Infraestrutura Externa)**:

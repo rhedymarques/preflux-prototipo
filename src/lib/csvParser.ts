@@ -19,6 +19,8 @@ export interface CsvParseResult {
   bills: CustomBill[];
   /** Totais diários (sem as saídas que viraram contas fixas), para o modelo do servidor. */
   dailyHistory: DailyHistoryRow[];
+  /** Conta identificada (id) → chave das saídas dela em `dailyHistory[].billOutflows`. */
+  importedBillKeys: Record<string, string>;
   /** Linhas com data reconhecida, mais recentes primeiro, para exibir no Caixa. */
   transactions: ImportedTransaction[];
   sampleEntries: Array<{
@@ -99,6 +101,7 @@ export function parseCustomCSV(text: string, fileName = "planilha.csv"): CsvPars
       estimatedMonthlySales: 0,
       bills: [],
       dailyHistory: [],
+      importedBillKeys: {},
       transactions: [],
       sampleEntries: [],
     };
@@ -121,6 +124,7 @@ export function parseCustomCSV(text: string, fileName = "planilha.csv"): CsvPars
       estimatedMonthlySales: 0,
       bills: [],
       dailyHistory: [],
+      importedBillKeys: {},
       transactions: [],
       sampleEntries: [],
     };
@@ -276,6 +280,7 @@ export function parseCustomCSV(text: string, fileName = "planilha.csv"): CsvPars
       estimatedMonthlySales: 0,
       bills: [],
       dailyHistory: [],
+      importedBillKeys: {},
       transactions: [],
       sampleEntries: [],
     };
@@ -312,6 +317,7 @@ export function parseCustomCSV(text: string, fileName = "planilha.csv"): CsvPars
     estimatedMonthlySales,
     bills: sortedBills,
     dailyHistory,
+    importedBillKeys: Object.fromEntries(topBills.map(([key], idx) => [`csv-bill-${idx + 1}`, key])),
     transactions: transactions.slice(0, MAX_IMPORTED_TRANSACTIONS),
     sampleEntries,
   };

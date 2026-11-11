@@ -741,8 +741,11 @@ test("Importação de extrato: totais diários sem as contas fixas e linhas reai
     new Set(["Aluguel-3"]),
   );
   assert.deepEqual(agg, [
-    { date: "2026-11-02", inflow: 0, outflow: 50 },
-    { date: "2026-11-03", inflow: 1000, outflow: 80 },
+    { date: "2026-11-02", inflow: 0, outflow: 50, rawOutflow: 50 },
+    {
+      date: "2026-11-03", inflow: 1000, outflow: 80, rawOutflow: 380,
+      billOutflows: { "Aluguel-3": 300 },
+    },
   ]);
 
   const ofx = parseCustomOFX(SAMPLE_OFX_STATEMENT, "exemplo.ofx");
@@ -772,11 +775,15 @@ test("Importação de extrato: totais diários sem as contas fixas e linhas reai
   assert.equal(csv.transactions[0].date, "2026-11-05");
   assert.equal(csv.transactions[0].amount, -3000);
   assert.equal(csv.transactions[2].payment, "Pix");
-  assert.deepEqual(csv.dailyHistory, [
-    { date: "2026-11-03", inflow: 1200.5, outflow: 0 },
-    { date: "2026-11-04", inflow: 800, outflow: 0 },
-    { date: "2026-11-05", inflow: 0, outflow: 0 }, // o aluguel virou conta fixa
-  ]);
+  assert.deepEqual(
+    csv.dailyHistory.map(({ date, inflow, outflow }) => ({ date, inflow, outflow })),
+    [
+      { date: "2026-11-03", inflow: 1200.5, outflow: 0 },
+      { date: "2026-11-04", inflow: 800, outflow: 0 },
+      { date: "2026-11-05", inflow: 0, outflow: 0 }, // o aluguel virou conta fixa
+    ],
+  );
+  assert.deepEqual(csv.importedBillKeys, { "csv-bill-1": "Aluguel-5" });
 
   // No Caixa aparecem as linhas reais (até hoje) e elas não mexem no saldo nem na curva.
   const profile = {
@@ -866,4 +873,76 @@ test("Mescla do caixa entre dispositivos: pendências e adoção do resultado", 
     sync.sameCustomLedger({ entries: [e("custom-manual-3", "custom", 999), e("custom-manual-2", "custom")], paid: merged.paid }, merged),
     false,
   );
+});
+
+test("Histórico importado acompanha as contas atuais: remover uma conta devolve as saídas dela ao dia a dia", async () => {
+  const { dailyHistoryForBills } = await import("../src/lib/customBusiness.ts");
+  const history = [
+    { date: "2026-11-02", inflow: 900, outflow: 50, rawOutflow: 50 },
+    {
+      date: "2026-11-05", inflow: 0, outflow: 0, rawOutflow: 3400,
+      billOutflows: { "Aluguel-5": 3000, "Internet-5": 400 },
+    },
+    { date: "2026-11-06", inflow: 700, outflow: 120 }, // linha antiga, sem detalhamento
+  ];
+  const keys = { "csv-bill-1": "Aluguel-5", "csv-bill-2": "Internet-5" };
+  const bills = [
+    { id: "csv-bill-1", label: "Aluguel", amount: 3000, day: 5 },
+    { id: "csv-bill-2", label: "Internet", amount: 400, day: 5 },
+  ];
+  // As duas contas cadastradas: nenhuma das duas saídas conta como despesa do dia.
+  assert.deepEqual(dailyHistoryForBills(history, keys, bills)?.map((r) => r.outflow), [50, 0, 120]);
+  // Internet removida (ou zerada) no assistente: os R$ 400 voltam ao histórico operacional.
+  assert.deepEqual(dailyHistoryForBills(history, keys, [bills[0]])?.map((r) => r.outflow), [50, 400, 120]);
+  assert.deepEqual(
+    dailyHistoryForBills(history, keys, [bills[0], { ...bills[1], amount: 0 }])?.map((r) => r.outflow),
+    [50, 400, 120],
+  );
+  // Sem contas: tudo é despesa do dia a dia. Sem histórico: nada a enviar.
+  assert.deepEqual(dailyHistoryForBills(history, keys, [])?.map((r) => r.outflow), [50, 3400, 120]);
+  assert.equal(dailyHistoryForBills(undefined, keys, bills), undefined);
+  // O que segue para o servidor é só data, entradas e saídas.
+  assert.deepEqual(Object.keys(dailyHistoryForBills(history, keys, bills)![1]).sort(), ["date", "inflow", "outflow"]);
+});
+
+test("Aba Vendas com planilha importada: vendas por dia reais, só linhas de venda", async () => {
+  const { importedDailySales } = await import("../src/lib/customBusiness.ts");
+  const line = (date: string, amount: number, category: string, origin: "planilha" | "extrato" = "planilha") => ({
+    id: `${date}-${amount}`, date, description: "Movimento", category, payment: "Pix", amount, origin,
+  });
+  const today = "2026-11-11";
+  const rows = [
+    line("2026-11-02", 800, "Vendas"),
+    line("2026-11-02", 200, "Vendas"),
+    line("2026-11-04", 650, "Venda balcão"),
+    line("2026-11-06", 900, "Vendas"),
+    line("2026-11-06", 5000, "Aporte do sócio"), // entrada que não é venda
+    line("2026-11-07", -3000, "Aluguel"), // saída
+    line("2026-11-08", 1500, "Vendas", "extrato"), // recebimento do extrato, não venda do dia
+    line("2026-11-20", 999, "Vendas"), // depois de hoje: fora
+  ];
+  const sales = importedDailySales(rows, today)!;
+  assert.ok(sales);
+  assert.equal(sales[0].date, "2026-11-02");
+  assert.equal(sales.at(-1)!.date, today);
+  assert.equal(sales.length, 10);
+  assert.deepEqual(sales.slice(0, 5).map((d) => [d.total, d.count]), [[1000, 2], [0, 0], [650, 1], [0, 0], [900, 1]]);
+  assert.equal(sales.reduce((s, d) => s + d.total, 0), 2550);
+
+  // Vendas antigas (fora dos últimos 30 dias) não viram 30 dias zerados.
+  const old = ["2026-09-15", "2026-09-16", "2026-09-17", "2026-09-18"].map((d) => line(d, 500, "Vendas"));
+  assert.equal(importedDailySales(old, today), null);
+
+  // Poucos dias com venda ou cobertura curta: mantém a simulação (sinalizada na tela).
+  assert.equal(importedDailySales(rows.slice(0, 3), today), null);
+  assert.equal(importedDailySales([line("2026-11-08", 1, "Vendas"), line("2026-11-09", 1, "Vendas"), line("2026-11-10", 1, "Vendas")], today), null);
+
+  const profile = {
+    name: "Vendas", segment: "Alimentação" as const, tenure: "Mais de 2 anos" as const,
+    source: "file" as const, bills: [], initialBalance: 5000, monthlySales: 30000,
+    importedTransactions: rows,
+  };
+  const { data } = buildCustomBusiness(profile, null, today);
+  assert.deepEqual(data.importedSales, { from: "2026-11-02", days: 10 });
+  assert.equal(data.dailySales.length, 10);
 });
