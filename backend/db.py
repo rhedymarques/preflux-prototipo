@@ -10,6 +10,7 @@ import hashlib
 import hmac
 import json
 import os
+import re
 import secrets
 import sqlite3
 import time
@@ -112,7 +113,18 @@ def init_db(db_path: Optional[str] = None) -> None:
                 company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
                 payable_id TEXT NOT NULL,
                 paid_date TEXT NOT NULL,
+                marked_at INTEGER NOT NULL DEFAULT 0,
                 PRIMARY KEY (company_id, payable_id)
+            );
+
+            -- Exclusões do caixa manual (lançamentos excluídos e baixas desfeitas), para a mescla
+            -- entre dispositivos não ressuscitar o que já foi apagado em outro aparelho.
+            CREATE TABLE IF NOT EXISTS ledger_tombstones (
+                company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+                kind TEXT NOT NULL,
+                item_id TEXT NOT NULL,
+                deleted_at INTEGER NOT NULL,
+                PRIMARY KEY (company_id, kind, item_id)
             );
 
             CREATE TABLE IF NOT EXISTS action_outcomes (
@@ -156,6 +168,9 @@ def init_db(db_path: Optional[str] = None) -> None:
             conn.execute("ALTER TABLE companies ADD COLUMN balance_date TEXT")
         if "gross_margin_pct" not in columns:
             conn.execute("ALTER TABLE companies ADD COLUMN gross_margin_pct REAL")
+        paid_columns = {row["name"] for row in conn.execute("PRAGMA table_info(paid_records)").fetchall()}
+        if "marked_at" not in paid_columns:
+            conn.execute("ALTER TABLE paid_records ADD COLUMN marked_at INTEGER NOT NULL DEFAULT 0")
         if "fixed_costs_complete" not in columns:
             conn.execute(
                 "ALTER TABLE companies ADD COLUMN fixed_costs_complete INTEGER NOT NULL DEFAULT 0"
@@ -339,6 +354,7 @@ def get_company_state(company_id: str, user_id: str, db_path: Optional[str] = No
             "payableId": r["payable_id"],
             "businessId": "custom",
             "paidDate": r["paid_date"],
+            "markedAt": r["marked_at"],
         }
         for r in conn.execute(
             "SELECT * FROM paid_records WHERE company_id = ?",
@@ -548,6 +564,148 @@ def replace_company_ledger(
             conn.execute(
                 "INSERT OR REPLACE INTO paid_records (company_id, payable_id, paid_date) VALUES (?, ?, ?)",
                 (company_id, str(p["payableId"]), str(p.get("paidDate"))[:10]),
+            )
+    conn.close()
+    return get_company_state(company_id, user_id, db_path=db_path)
+
+
+def _entry_created_at(entry_id: str, fallback: int) -> int:
+    """Ordem de criação: o id do app termina no instante (ms) em que o lançamento foi feito."""
+    digits = re.search(r"(\d{12,})$", entry_id)
+    return int(digits.group(1)) // 1000 if digits else fallback
+
+
+def merge_company_ledger(
+    company_id: str,
+    user_id: str,
+    entries: List[Dict[str, Any]],
+    paid: List[Dict[str, Any]],
+    deleted_entry_ids: List[str],
+    unpaid: List[Dict[str, Any]],
+    db_path: Optional[str] = None,
+) -> Optional[Dict[str, Any]]:
+    """
+    Mescla o caixa manual enviado por um dispositivo com o que já está no servidor, em vez de
+    substituir (dois aparelhos podem lançar ao mesmo tempo sem um apagar o outro):
+    - lançamentos: união por id; um id excluído em qualquer aparelho fica registrado
+      (`ledger_tombstones`) e nunca volta;
+    - baixas: por conta a pagar, vale a ação mais recente (`markedAt` da baixa contra o instante
+      em que ela foi desfeita).
+    Lançamentos conciliados de importação (`reconciled_acquirer = 1`) não são tocados.
+    """
+    conn = get_connection(db_path)
+    owned = conn.execute(
+        "SELECT 1 FROM companies WHERE id = ? AND owner_user_id = ?",
+        (company_id, user_id),
+    ).fetchone()
+    if not owned:
+        conn.close()
+        return None
+    now_s = int(time.time())
+    now_ms = int(time.time() * 1000)
+    with conn:
+        for entry_id in deleted_entry_ids:
+            conn.execute(
+                "DELETE FROM ledger_entries WHERE company_id = ? AND id = ? AND reconciled_acquirer = 0",
+                (company_id, entry_id),
+            )
+            conn.execute(
+                """
+                INSERT INTO ledger_tombstones (company_id, kind, item_id, deleted_at)
+                VALUES (?, 'entry', ?, ?)
+                ON CONFLICT(company_id, kind, item_id) DO NOTHING
+                """,
+                (company_id, entry_id, now_ms),
+            )
+        dead_entries = {
+            r["item_id"]
+            for r in conn.execute(
+                "SELECT item_id FROM ledger_tombstones WHERE company_id = ? AND kind = 'entry'",
+                (company_id,),
+            ).fetchall()
+        }
+        for e in entries:
+            entry_id = str(e["id"])
+            if entry_id in dead_entries:
+                continue
+            conn.execute(
+                """
+                INSERT INTO ledger_entries (
+                    id, company_id, kind, amount, method, description, category,
+                    date, future, due_date, installments, reconciled_acquirer, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
+                ON CONFLICT(company_id, id) DO UPDATE SET
+                    kind = excluded.kind, amount = excluded.amount, method = excluded.method,
+                    description = excluded.description, category = excluded.category,
+                    date = excluded.date, future = excluded.future, due_date = excluded.due_date,
+                    installments = excluded.installments
+                WHERE ledger_entries.reconciled_acquirer = 0
+                """,
+                (
+                    entry_id,
+                    company_id,
+                    "out" if e.get("kind") == "out" else "in",
+                    float(e.get("amount") or 0.0),
+                    str(e.get("method") or "Pix"),
+                    str(e.get("description") or ""),
+                    str(e.get("category") or "Geral"),
+                    str(e.get("date"))[:10],
+                    1 if e.get("future") else 0,
+                    (str(e["dueDate"])[:10] if e.get("dueDate") else None),
+                    max(1, int(e.get("installments") or 1)),
+                    _entry_created_at(entry_id, now_s),
+                ),
+            )
+
+        def paid_state(payable_id: str) -> tuple:
+            row = conn.execute(
+                "SELECT marked_at FROM paid_records WHERE company_id = ? AND payable_id = ?",
+                (company_id, payable_id),
+            ).fetchone()
+            tomb = conn.execute(
+                "SELECT deleted_at FROM ledger_tombstones WHERE company_id = ? AND kind = 'paid' AND item_id = ?",
+                (company_id, payable_id),
+            ).fetchone()
+            return (
+                int(row["marked_at"]) if row else None,
+                int(tomb["deleted_at"]) if tomb else None,
+            )
+
+        for u in unpaid:
+            payable_id = str(u["payableId"])
+            at = int(u.get("at") or now_ms)
+            marked_at, _ = paid_state(payable_id)
+            if marked_at is not None and marked_at > at:
+                continue  # baixada de novo depois de desfeita (em outro aparelho): vale a baixa
+            conn.execute(
+                "DELETE FROM paid_records WHERE company_id = ? AND payable_id = ?",
+                (company_id, payable_id),
+            )
+            conn.execute(
+                """
+                INSERT INTO ledger_tombstones (company_id, kind, item_id, deleted_at)
+                VALUES (?, 'paid', ?, ?)
+                ON CONFLICT(company_id, kind, item_id) DO UPDATE SET
+                    deleted_at = MAX(deleted_at, excluded.deleted_at)
+                """,
+                (company_id, payable_id, at),
+            )
+        for p in paid:
+            payable_id = str(p["payableId"])
+            marked = int(p.get("markedAt") or 0)
+            marked_at, deleted_at = paid_state(payable_id)
+            if deleted_at is not None and deleted_at >= marked:
+                continue  # desfeita depois desta baixa
+            if marked_at is not None and marked_at > marked:
+                continue  # já há uma baixa mais recente
+            conn.execute(
+                """
+                INSERT INTO paid_records (company_id, payable_id, paid_date, marked_at)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(company_id, payable_id) DO UPDATE SET
+                    paid_date = excluded.paid_date, marked_at = excluded.marked_at
+                """,
+                (company_id, payable_id, str(p.get("paidDate"))[:10], marked),
             )
     conn.close()
     return get_company_state(company_id, user_id, db_path=db_path)

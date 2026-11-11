@@ -825,3 +825,45 @@ test("Margem e despesas fixas informadas pelo lojista: mesmos valores do servido
   assert.match(curta.promotion.blockedReason ?? "", /22%/);
   assert.equal(buildCustomBusiness(base).business.promotion.status, "possible");
 });
+
+test("Mescla do caixa entre dispositivos: pendências e adoção do resultado", async () => {
+  const sync = await import("../src/lib/ledgerSync.ts");
+  let pending = sync.EMPTY_PENDING;
+  assert.equal(sync.hasPendingOps(pending), false);
+
+  pending = sync.withDeletedEntry(pending, "custom-manual-1", true, 100);
+  pending = sync.withDeletedEntry(pending, "custom-manual-1", true, 150); // repetido não duplica
+  assert.deepEqual(pending.deletedEntryIds, ["custom-manual-1"]);
+  assert.deepEqual(pending.unpaid, [{ payableId: "custom-manual-1", at: 150 }]);
+
+  pending = sync.withUnpaid(pending, "custom-aluguel-2026-11-05", 200);
+  pending = sync.withUnpaid(pending, "custom-aluguel-2026-11-05", 300); // fica só o mais recente
+  assert.equal(pending.unpaid.filter((u) => u.payableId === "custom-aluguel-2026-11-05").length, 1);
+  // Marcar de novo antes de enviar anula o "desfazer".
+  assert.equal(sync.withoutUnpaid(pending, "custom-aluguel-2026-11-05").unpaid.length, 1);
+
+  // O que entrou enquanto a mescla estava no ar sobrevive à limpeza do que foi enviado.
+  const sent = pending;
+  const during = sync.withDeletedEntry(sent, "custom-manual-9", false, 400);
+  assert.deepEqual(sync.withoutSent(during, sent), { deletedEntryIds: ["custom-manual-9"], unpaid: [] });
+
+  const e = (id: string, businessId: LedgerEntry["businessId"], amount = 100): LedgerEntry => ({
+    id, businessId, kind: "in", amount, date: "2026-11-10", description: "x", category: "Vendas",
+    payment: "Pix", installments: 1, future: false,
+  });
+  const local = { entries: [e("custom-manual-2", "custom"), e("bar-manual-1", "bar")], paid: [] as PaidRecord[] };
+  const merged = {
+    entries: [e("custom-manual-3", "custom"), e("custom-manual-2", "custom")],
+    paid: [{ payableId: "custom-aluguel-2026-11-05", businessId: "custom" as const, paidDate: "2026-11-06" }],
+  };
+  const next = sync.adoptMerged(local.entries, local.paid, merged);
+  assert.deepEqual(next.entries.map((x) => x.id), ["custom-manual-3", "custom-manual-2", "bar-manual-1"]);
+  assert.equal(next.paid.length, 1);
+
+  // Mesmo conteúdo em outra ordem não dispara nova adoção; valor diferente dispara.
+  assert.ok(sync.sameCustomLedger({ entries: [...merged.entries].reverse(), paid: merged.paid }, merged));
+  assert.equal(
+    sync.sameCustomLedger({ entries: [e("custom-manual-3", "custom", 999), e("custom-manual-2", "custom")], paid: merged.paid }, merged),
+    false,
+  );
+});
