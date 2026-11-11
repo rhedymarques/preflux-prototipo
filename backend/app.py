@@ -28,6 +28,7 @@ from .db import (
     get_connection,
     get_session_context,
     init_db,
+    merge_company_ledger,
     replace_company_ledger,
     segment_outcome_stats,
     upsert_company_profile,
@@ -128,6 +129,26 @@ class LedgerEntryCreate(BaseModel):
 class PaidRecordCreate(BaseModel):
     payableId: str
     paidDate: Optional[str] = None  # ausente = data corrente do servidor
+
+
+class PaidMergeItem(BaseModel):
+    payableId: str
+    paidDate: str
+    markedAt: Optional[int] = None  # instante (ms) em que a conta foi marcada como paga
+
+
+class UnpaidMergeItem(BaseModel):
+    payableId: str
+    at: Optional[int] = None  # instante (ms) em que a baixa foi desfeita
+
+
+class LedgerMergeRequest(BaseModel):
+    """Caixa manual de um dispositivo, mais o que ele excluiu/desfez desde a última mescla."""
+
+    entries: List[LedgerEntryCreate] = Field(default_factory=list, max_length=5000)
+    paid: List[PaidMergeItem] = Field(default_factory=list, max_length=5000)
+    deletedEntryIds: List[str] = Field(default_factory=list, max_length=5000)
+    unpaid: List[UnpaidMergeItem] = Field(default_factory=list, max_length=5000)
 
 
 class LedgerSyncRequest(BaseModel):
@@ -333,6 +354,7 @@ def wipe_company_data(ctx: Dict[str, str] = Depends(require_auth)) -> Dict[str, 
     with conn:
         conn.execute("DELETE FROM ledger_entries WHERE company_id = ?", (ctx["company_id"],))
         conn.execute("DELETE FROM paid_records WHERE company_id = ?", (ctx["company_id"],))
+        conn.execute("DELETE FROM ledger_tombstones WHERE company_id = ?", (ctx["company_id"],))
         conn.execute("DELETE FROM action_outcomes WHERE company_id = ?", (ctx["company_id"],))
         conn.execute("DELETE FROM history_daily WHERE company_id = ?", (ctx["company_id"],))
         conn.execute("DELETE FROM alert_log WHERE company_id = ?", (ctx["company_id"],))
@@ -499,6 +521,48 @@ def sync_ledger(
         )
     paid = [{"payableId": p.payableId, "paidDate": p.paidDate or today_iso} for p in body.paid]
     state = replace_company_ledger(ctx["company_id"], ctx["user_id"], entries, paid)
+    if not state:
+        raise HTTPException(status_code=404, detail="Empresa não encontrada.")
+    return {
+        "ok": True,
+        "company": state,
+        "mvpForecast": _forecast_with_rag(state, _parse_base_date(baseDate)),
+    }
+
+
+@app.post("/api/ledger/merge")
+def merge_ledger(
+    body: LedgerMergeRequest,
+    baseDate: Optional[str] = None,
+    ctx: Dict[str, str] = Depends(require_auth),
+) -> Dict[str, Any]:
+    """
+    Mescla o caixa manual de um dispositivo com o do servidor e devolve o resultado, que o app
+    adota. Diferente de `PUT /api/ledger`, não apaga o que outro aparelho lançou.
+    """
+    today_iso = current_reference_date().isoformat()
+    entries: List[Dict[str, Any]] = []
+    for e in body.entries:
+        if not e.id:
+            raise HTTPException(status_code=422, detail="Lançamento sem identificador.")
+        if not (e.amount > 0 and e.amount < 1e12):
+            raise HTTPException(status_code=422, detail="Lançamento com valor inválido.")
+        entries.append(
+            {
+                "id": e.id, "kind": e.kind, "amount": e.amount, "method": e.method,
+                "description": e.description, "category": e.category,
+                "date": e.date or today_iso, "future": e.future, "dueDate": e.dueDate,
+                "installments": e.installments,
+            }
+        )
+    state = merge_company_ledger(
+        ctx["company_id"],
+        ctx["user_id"],
+        entries,
+        [p.dict() for p in body.paid],
+        list(body.deletedEntryIds),
+        [u.dict() for u in body.unpaid],
+    )
     if not state:
         raise HTTPException(status_code=404, detail="Empresa não encontrada.")
     return {

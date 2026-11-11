@@ -859,5 +859,63 @@ class TestPrefluxMvpBackend(unittest.TestCase):
         self.assertFalse(cleared["company"]["fixedCostsComplete"])
 
 
+    def test_ledger_merge_between_two_devices(self) -> None:
+        """Dois aparelhos lançando e excluindo: nada se perde e nada excluído volta."""
+        from backend.db import merge_company_ledger
+
+        os.environ["PREFLUX_SQLITE_PATH"] = self.tmp_db.name
+        import backend.db as db_mod
+
+        db_mod.DEFAULT_DB_PATH = self.tmp_db.name
+        from backend.app import AuthCodeRequest, AuthVerifyRequest, request_login_code, verify_login_code
+
+        code = request_login_code(AuthCodeRequest(contact="mescla@preflux.com.br"))["devCode"]
+        session = verify_login_code(AuthVerifyRequest(contact="mescla@preflux.com.br", code=code))
+        cid, uid = session["company"]["id"], session["user"]["id"]
+
+        def entry(n: int, amount: float) -> dict:
+            return {
+                "id": f"custom-manual-17940000000{n:02d}", "kind": "in", "amount": amount,
+                "method": "Pix", "description": f"Venda {n}", "category": "Vendas",
+                "date": "2026-11-10", "future": False, "dueDate": None, "installments": 1,
+            }
+
+        def merge(**kw):
+            args = {"entries": [], "paid": [], "deleted_entry_ids": [], "unpaid": []}
+            args.update(kw)
+            return merge_company_ledger(cid, uid, db_path=self.tmp_db.name, **args)
+
+        ids = lambda state: sorted(e["id"] for e in state["entries"])  # noqa: E731
+
+        # Aparelho A lança 1 e 2; aparelho B, sem ver A, lança 3: os três ficam.
+        merge(entries=[entry(1, 100), entry(2, 200)])
+        state = merge(entries=[entry(3, 300)])
+        self.assertEqual(ids(state), [entry(1, 0)["id"], entry(2, 0)["id"], entry(3, 0)["id"]])
+
+        # A exclui o 2; B, desatualizado, ainda manda o 2: ele não volta.
+        merge(entries=[entry(1, 100), entry(3, 300)], deleted_entry_ids=[entry(2, 0)["id"]])
+        state = merge(entries=[entry(1, 100), entry(2, 200), entry(3, 300)])
+        self.assertEqual(ids(state), [entry(1, 0)["id"], entry(3, 0)["id"]])
+
+        # Edição de valor chega pela mescla.
+        state = merge(entries=[entry(1, 150)])
+        self.assertEqual([e["amount"] for e in state["entries"] if e["id"] == entry(1, 0)["id"]], [150.0])
+
+        # Baixas: vale a ação mais recente, venha de qual aparelho vier.
+        payable = "custom-aluguel-2026-11-05"
+        merge(paid=[{"payableId": payable, "paidDate": "2026-11-06", "markedAt": 1000}])
+        state = merge(unpaid=[{"payableId": payable, "at": 2000}])  # A desfaz depois
+        self.assertEqual(state["paid"], [])
+        state = merge(paid=[{"payableId": payable, "paidDate": "2026-11-06", "markedAt": 1000}])  # B atrasado
+        self.assertEqual(state["paid"], [], "baixa antiga não volta depois de desfeita")
+        state = merge(paid=[{"payableId": payable, "paidDate": "2026-11-12", "markedAt": 3000}])  # nova baixa
+        self.assertEqual([(p["payableId"], p["paidDate"], p["markedAt"]) for p in state["paid"]], [(payable, "2026-11-12", 3000)])
+        state = merge(unpaid=[{"payableId": payable, "at": 2500}])  # "desfazer" antigo chegando tarde
+        self.assertEqual(len(state["paid"]), 1, "desfazer anterior à nova baixa não a apaga")
+
+        # Isolamento: outra empresa não é afetada nem acessível.
+        self.assertIsNone(merge_company_ledger(cid, "outro-usuario", [], [], [], [], db_path=self.tmp_db.name))
+
+
 if __name__ == "__main__":
     unittest.main()

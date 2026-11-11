@@ -51,13 +51,23 @@ import {
   SESSION_CHANGED_EVENT,
   checkApiHealth,
   fetchServerForecast,
-  fetchServerLedger,
-  pushServerLedger,
+  mergeServerLedger,
   realSessionToken,
   syncCompanyToBackend,
   type ServerForecast,
 } from "./lib/apiClient";
 import { HOTKEY_HELP, isTypingTarget, resolveHotkey } from "./lib/hotkeys";
+import {
+  EMPTY_PENDING,
+  adoptMerged,
+  hasPendingOps,
+  sameCustomLedger,
+  withDeletedEntry,
+  withUnpaid,
+  withoutSent,
+  withoutUnpaid,
+  type PendingLedgerOps,
+} from "./lib/ledgerSync";
 import { printExecutivePdfReport } from "./lib/report";
 
 type Tab = "inicio" | "vendas" | "caixa" | "preflux";
@@ -94,6 +104,9 @@ export default function App() {
   );
   const [paid, setPaid] = useState<PaidRecord[]>(() =>
     loadJSON<PaidRecord[]>("preflux-paid", []),
+  );
+  const [pendingOps, setPendingOps] = useState<PendingLedgerOps>(() =>
+    loadJSON<PendingLedgerOps>("preflux-ledger-pending", EMPTY_PENDING),
   );
   const [cashOpenRequest, setCashOpenRequest] = useState(0);
   const [cashPreset, setCashPreset] = useState<EntryPreset>("entry");
@@ -174,6 +187,14 @@ export default function App() {
     }
   }, [paid]);
 
+  useEffect(() => {
+    try {
+      localStorage.setItem("preflux-ledger-pending", JSON.stringify(pendingOps));
+    } catch {
+      // Ignora indisponibilidade de storage
+    }
+  }, [pendingOps]);
+
   // Com a API ativa e uma sessão real, a curva de "Meu negócio" vem do motor do servidor
   // (Walk-Forward + Monte Carlo). Sem isso, segue a série sintética local.
   useEffect(() => {
@@ -197,48 +218,55 @@ export default function App() {
     };
   }, [apiOnline, customProfile, sessionTick, realToday]);
 
-  // Caixa manual de "Meu negócio" no servidor. Ao entrar: se este dispositivo não tem lançamentos
-  // do negócio e o servidor tem, adota os do servidor; caso contrário o app é a fonte da verdade.
-  // Só depois dessa conferência as alterações passam a ser enviadas (evita apagar o servidor).
+  // Caixa manual de "Meu negócio" no servidor, por mescla: a cada alteração (e ao entrar), o app
+  // envia o que tem mais o que excluiu/desfez, e adota o resultado — que inclui o que outros
+  // aparelhos lançaram e não traz de volta o que algum deles excluiu.
   const hasCustomProfile = customProfile !== null;
-  const [ledgerSyncedFor, setLedgerSyncedFor] = useState<string | null>(null);
-  const ledgerRef = useRef({ entries, paid });
-  ledgerRef.current = { entries, paid };
+  const ledgerVersion = useRef(0);
+  useEffect(() => {
+    ledgerVersion.current += 1;
+  }, [entries, paid]);
+  // Sem alterações locais, a mescla também roda a cada minuto e ao voltar para a aba, para trazer
+  // o que foi lançado em outro aparelho.
+  const [ledgerPullTick, setLedgerPullTick] = useState(0);
+  useEffect(() => {
+    if (!apiOnline || !hasCustomProfile) return;
+    const pull = () => {
+      if (document.visibilityState === "visible") setLedgerPullTick((n) => n + 1);
+    };
+    const id = window.setInterval(pull, 60_000);
+    document.addEventListener("visibilitychange", pull);
+    return () => {
+      window.clearInterval(id);
+      document.removeEventListener("visibilitychange", pull);
+    };
+  }, [apiOnline, hasCustomProfile]);
   useEffect(() => {
     const token = apiOnline && hasCustomProfile ? realSessionToken() : null;
-    if (!token) {
-      setLedgerSyncedFor(null);
-      return;
-    }
-    let cancelled = false;
-    void (async () => {
-      const remote = await fetchServerLedger();
-      if (cancelled || !remote) return;
-      const local = ledgerRef.current;
-      const localIsEmpty =
-        !local.entries.some((e) => e.businessId === "custom") &&
-        !local.paid.some((p) => p.businessId === "custom");
-      if (localIsEmpty && (remote.entries.length || remote.paid.length)) {
-        setEntries((prev) => [...remote.entries, ...prev.filter((e) => e.businessId !== "custom")]);
-        setPaid((prev) => [...remote.paid, ...prev.filter((p) => p.businessId !== "custom")]);
-      }
-      setLedgerSyncedFor(token);
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [apiOnline, hasCustomProfile, sessionTick]);
-  useEffect(() => {
-    if (!ledgerSyncedFor || ledgerSyncedFor !== realSessionToken()) return;
+    if (!token) return;
     const id = window.setTimeout(() => {
-      void pushServerLedger(
-        entries.filter((e) => e.businessId === "custom"),
-        paid.filter((p) => p.businessId === "custom"),
-        realToday,
+      const versionAtSend = ledgerVersion.current;
+      const sentPending = pendingOps;
+      const localCustom = {
+        entries: entries.filter((e) => e.businessId === "custom"),
+        paid: paid.filter((p) => p.businessId === "custom"),
+      };
+      void mergeServerLedger(localCustom.entries, localCustom.paid, sentPending, realToday).then(
+        (merged) => {
+          if (!merged) return;
+          if (hasPendingOps(sentPending)) setPendingOps((prev) => withoutSent(prev, sentPending));
+          // Se o usuário mexeu no caixa enquanto a mescla estava no ar, a próxima resolve.
+          if (ledgerVersion.current !== versionAtSend || sameCustomLedger(localCustom, merged))
+            return;
+          const next = adoptMerged(entries, paid, merged);
+          setEntries(next.entries);
+          setPaid(next.paid);
+        },
       );
     }, 800);
     return () => window.clearTimeout(id);
-  }, [entries, paid, ledgerSyncedFor, realToday]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [entries, paid, pendingOps, apiOnline, hasCustomProfile, sessionTick, realToday, ledgerPullTick]);
 
   const custom = useMemo(
     () => (customProfile ? buildCustomBusiness(customProfile, serverForecast, realToday) : null),
@@ -367,15 +395,18 @@ export default function App() {
     const nextPaid = paid.filter((r) => !(r.payableId === id && r.businessId === businessId));
     setEntries(nextEntries);
     if (nextPaid.length !== paid.length) setPaid(nextPaid);
+    if (businessId === "custom")
+      setPendingOps((prev) => withDeletedEntry(prev, id, nextPaid.length !== paid.length, Date.now()));
     showImpact("Lançamento removido · Previsão atualizada", nextEntries, nextPaid);
   };
 
   const markPaid = (payable: Payable) => {
     const nextPaid = [
       ...paid,
-      { payableId: payable.id, businessId, paidDate: businessToday(business) },
+      { payableId: payable.id, businessId, paidDate: businessToday(business), markedAt: Date.now() },
     ];
     setPaid(nextPaid);
+    if (businessId === "custom") setPendingOps((prev) => withoutUnpaid(prev, payable.id));
     showImpact(`${payable.description} paga · Previsão atualizada`, entries, nextPaid);
   };
 
@@ -384,6 +415,7 @@ export default function App() {
       (r) => !(r.payableId === payableId && r.businessId === businessId),
     );
     setPaid(nextPaid);
+    if (businessId === "custom") setPendingOps((prev) => withUnpaid(prev, payableId, Date.now()));
     showImpact("Pagamento desfeito · Previsão atualizada", entries, nextPaid);
   };
 
@@ -409,6 +441,7 @@ export default function App() {
   const resetAllData = () => {
     setEntries([]);
     setPaid([]);
+    setPendingOps(EMPTY_PENDING);
     setCustomProfile(null);
     setActiveOptionOverlays([]);
     setBusinessId("bar");

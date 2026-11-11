@@ -1,6 +1,7 @@
 import type { CustomProfile } from "./customBusiness";
 import type { ForecastPoint, ForecastSource } from "../data/mockData";
 import type { LedgerEntry, PaidRecord } from "./ledger";
+import type { PendingLedgerOps } from "./ledgerSync";
 
 export interface MvpSession {
   token: string;
@@ -355,48 +356,36 @@ export function parseServerLedger(
   const paid: PaidRecord[] = [];
   for (const raw of c.paid as Record<string, unknown>[]) {
     if (typeof raw?.payableId !== "string" || typeof raw?.paidDate !== "string") continue;
-    paid.push({ payableId: raw.payableId, businessId: "custom", paidDate: raw.paidDate.slice(0, 10) });
+    const markedAt = Number(raw.markedAt);
+    paid.push({
+      payableId: raw.payableId,
+      businessId: "custom",
+      paidDate: raw.paidDate.slice(0, 10),
+      ...(markedAt > 0 ? { markedAt } : {}),
+    });
   }
   return { entries, paid };
 }
 
-/** Lê o caixa manual de "Meu negócio" guardado no servidor. `null` sem sessão real ou em falha. */
-export async function fetchServerLedger(): Promise<{
-  entries: LedgerEntry[];
-  paid: PaidRecord[];
-} | null> {
+/**
+ * Mescla o caixa manual de "Meu negócio" deste dispositivo com o do servidor e devolve o
+ * resultado (lançamentos e baixas de todos os aparelhos, sem o que foi excluído em algum deles).
+ * `null` sem sessão real ou em falha de rede — o app tenta de novo na próxima alteração.
+ */
+export async function mergeServerLedger(
+  entries: LedgerEntry[],
+  paid: PaidRecord[],
+  pending: PendingLedgerOps,
+  baseDate?: string,
+): Promise<{ entries: LedgerEntry[]; paid: PaidRecord[] } | null> {
   const token = realSessionToken();
   if (!token) return null;
   try {
-    const res = await fetchWithTimeout(
-      "/api/company?ledger=exclude",
-      { method: "GET", headers: { Authorization: `Bearer ${token}` } },
-      6000,
-    );
-    if (!res.ok) return null;
-    return parseServerLedger((await res.json())?.company);
-  } catch {
-    return null;
-  }
-}
-
-/**
- * Envia o caixa manual completo de "Meu negócio" (lançamentos e baixas), substituindo o do
- * servidor. É o que mantém os alertas agendados coerentes com o que aparece no app.
- */
-export async function pushServerLedger(
-  entries: LedgerEntry[],
-  paid: PaidRecord[],
-  baseDate?: string,
-): Promise<boolean> {
-  const token = realSessionToken();
-  if (!token) return false;
-  try {
     const query = baseDate ? `?baseDate=${encodeURIComponent(baseDate)}` : "";
     const res = await fetchWithTimeout(
-      `/api/ledger${query}`,
+      `/api/ledger/merge${query}`,
       {
-        method: "PUT",
+        method: "POST",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
         body: JSON.stringify({
           entries: entries.map((e) => ({
@@ -411,14 +400,21 @@ export async function pushServerLedger(
             dueDate: e.dueDate ?? null,
             installments: e.installments,
           })),
-          paid: paid.map((p) => ({ payableId: p.payableId, paidDate: p.paidDate })),
+          paid: paid.map((p) => ({
+            payableId: p.payableId,
+            paidDate: p.paidDate,
+            markedAt: p.markedAt ?? null,
+          })),
+          deletedEntryIds: pending.deletedEntryIds,
+          unpaid: pending.unpaid,
         }),
       },
       6000,
     );
-    return res.ok;
+    if (!res.ok) return null;
+    return parseServerLedger((await res.json())?.company);
   } catch {
-    return false;
+    return null;
   }
 }
 

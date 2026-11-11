@@ -55,6 +55,8 @@ export interface PaidRecord {
   payableId: string;
   businessId: BusinessId;
   paidDate: string;
+  /** Instante (ms) em que a conta foi marcada como paga; decide conflitos entre dispositivos. */
+  markedAt?: number;
 }
 
 interface CashEvent {
