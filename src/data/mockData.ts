@@ -63,6 +63,16 @@ export interface SimulationParams {
   margin: number;
 }
 
+/** Metadados do modelo do backend que gerou a curva exibida. */
+export interface ForecastSource {
+  modelName: string;
+  mae: number;
+  baselineMae: number;
+  improvementPct: number;
+  historySource: string;
+  monteCarloPaths: number;
+}
+
 export interface Business {
   id: BusinessId;
   templateId: BaseBusinessId;
@@ -86,6 +96,8 @@ export interface Business {
   supplierLabel: string;
   simulation: SimulationParams;
   forecast: ForecastPoint[];
+  /** Presente quando a curva veio do motor do servidor (Walk-Forward + Monte Carlo). */
+  forecastSource?: ForecastSource;
 }
 
 export type PaymentMethod =

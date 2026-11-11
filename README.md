@@ -8,7 +8,7 @@ Protótipo acadêmico de alta fidelidade (**UFSCar Labs · Inovathon**) da **Pre
 
 ## Principais Funcionalidades
 
-1. **Onboarding em 3 passos com criação de negócio personalizado (`Meu negócio`)**:
+1. **Onboarding em 5 passos com criação de negócio personalizado (`Meu negócio`)**:
    - Escolha de nome, ramo de atividade, tempo de operação, **saldo hoje (R$)** e **vendas mensais (R$)** (ou preenchimento rápido com exemplos como *Padaria da Ana*, *Boteco da Vila* e *Ateliê Sol*).
    - Simulação de conexão com maquininha, banco via Open Finance, **importação real de planilha CSV do computador** (via parser client-side inteligente), carga de exemplo em 1 clique ou cadastro guiado de contas fixas.
    - Gera uma série de 60 dias escalada ao porte real informado e inclui o alerta de incerteza ampliada quando o negócio tem menos de 6 meses de histórico.
@@ -40,7 +40,8 @@ Protótipo acadêmico de alta fidelidade (**UFSCar Labs · Inovathon**) da **Pre
 
 7. **Modo Desktop com Atalhos de Teclado**:
    - Em janelas com 1024px ou mais o app abre em tela cheia, com barra lateral, tabela de contas a pagar e gráfico ampliado.
-   - Atalhos (fora de campos de texto): `N` novo lançamento · `V` venda · `C` conta a pagar · `1`–`4` Início / Previsão / Vendas / Caixa · `H` alterna 30/60 dias · `←` `→` e `T` navegam os dias no Caixa · `P` relatório PDF · `,` Perfil · `Esc` fecha janelas · `?` mostra a lista completa.
+   - Atalhos (fora de campos de texto): `N` novo lançamento · `V` venda · `C` conta a pagar · `1`–`4` Início / Previsão / Vendas / Caixa · `H` alterna 30/60 dias · `←` `→` e `T` navegam os dias no Caixa · `/` busca no Caixa · `Alt+E` / `Alt+S` Entrada/Saída no lançamento · `P` relatório PDF · `,` Perfil · `Esc` fecha janelas · `?` mostra a lista completa.
+   - Caixa diário com período (dia, 7 ou 14 dias), busca e ordenação das movimentações.
 
 ---
 
@@ -71,7 +72,7 @@ pnpm dev:api
 # 3. Em outro terminal, iniciar o Frontend PWA
 pnpm dev
 ```
-Quando o backend está ativo, o cabeçalho exibe **`MVP · API ativa`**, habilitando login sem senha (código OTP de 6 dígitos), persistência multi-empresa em banco de dados, treinamento Walk-Forward + 2.000 trajetórias de Monte Carlo e gravação real na tabela `action_outcomes` (*Data Flywheel*). Para produção no Supabase, basta executar [`backend/schema_postgres_supabase.sql`](backend/schema_postgres_supabase.sql) no SQL Editor.
+Quando o backend está ativo, o cabeçalho exibe **`MVP · API ativa`**; depois do login no Perfil, a curva de "Meu negócio" passa a ser calculada pelo motor do servidor (indicado por uma nota verde sob o gráfico), habilitando login sem senha (código OTP de 6 dígitos), persistência multi-empresa em banco de dados, treinamento Walk-Forward + 2.000 trajetórias de Monte Carlo e gravação real na tabela `action_outcomes` (*Data Flywheel*). Para produção no Supabase, basta executar [`backend/schema_postgres_supabase.sql`](backend/schema_postgres_supabase.sql) no SQL Editor.
 
 Variáveis de ambiente opcionais do servidor (`backend/`):
 - `GEMINI_API_KEY` ou `OPENAI_API_KEY`: ativa o conector HTTP real para Gemini 2.5 Flash ou GPT-4o-mini com payload Zero-PII e validação de JSON Schema (fallback determinístico automático em `< 3s` se ausente).
@@ -93,7 +94,7 @@ Todos os comandos abaixo foram verificados e devem rodar com código `0`:
 # Verificar tipagem TypeScript
 pnpm typecheck
 
-# Executar testes automatizados do frontend, motor, Relatório Executivo PDF e atalhos (13 testes)
+# Executar testes automatizados do frontend, motor, Relatório Executivo PDF, atalhos e curva do servidor (14 testes)
 pnpm test
 
 # Executar testes automatizados do backend FastAPI (9 suítes: FEBRABAN, OFX, Auth RLS, Walk-Forward + Monte Carlo 2000, LLM Zero-PII/Guardrails, Alertas WhatsApp e Aferição D+15)

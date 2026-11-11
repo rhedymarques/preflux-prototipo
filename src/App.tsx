@@ -46,7 +46,13 @@ import { formatBRL, formatShortDate } from "./lib/format";
 import { Onboarding } from "./components/Onboarding";
 import { ProfileScreen } from "./components/ProfileScreen";
 import { PrefluxBrand, PrefluxIcon } from "./components/PrefluxBrand";
-import { checkApiHealth, syncCompanyToBackend } from "./lib/apiClient";
+import {
+  SESSION_CHANGED_EVENT,
+  checkApiHealth,
+  fetchServerForecast,
+  syncCompanyToBackend,
+  type ServerForecast,
+} from "./lib/apiClient";
 import { HOTKEY_HELP, isTypingTarget, resolveHotkey } from "./lib/hotkeys";
 import { printExecutivePdfReport } from "./lib/report";
 
@@ -97,6 +103,8 @@ export default function App() {
   const prevViewKey = useRef<string>("inicio");
   const [apiOnline, setApiOnline] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
+  const [serverForecast, setServerForecast] = useState<ServerForecast | null>(null);
+  const [sessionTick, setSessionTick] = useState(0);
   const [viewMode, setViewMode] = useState<"desktop" | "mobile">(() => {
     if (typeof window !== "undefined") {
       const saved = localStorage.getItem("preflux-view-mode");
@@ -150,9 +158,32 @@ export default function App() {
     }
   }, [paid]);
 
+  // Com a API ativa e uma sessão real, a curva de "Meu negócio" vem do motor do servidor
+  // (Walk-Forward + Monte Carlo). Sem isso, segue a série sintética local.
+  useEffect(() => {
+    const onSession = () => setSessionTick((n) => n + 1);
+    window.addEventListener(SESSION_CHANGED_EVENT, onSession);
+    return () => window.removeEventListener(SESSION_CHANGED_EVENT, onSession);
+  }, []);
+  useEffect(() => {
+    if (!apiOnline || !customProfile) {
+      setServerForecast(null);
+      return;
+    }
+    let cancelled = false;
+    void (async () => {
+      await syncCompanyToBackend(customProfile);
+      const next = await fetchServerForecast();
+      if (!cancelled) setServerForecast(next);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [apiOnline, customProfile, sessionTick]);
+
   const custom = useMemo(
-    () => (customProfile ? buildCustomBusiness(customProfile) : null),
-    [customProfile],
+    () => (customProfile ? buildCustomBusiness(customProfile, serverForecast) : null),
+    [customProfile, serverForecast],
   );
   const allBusinesses = useMemo<Business[]>(
     () => (custom ? [...businesses, custom.business] : businesses),

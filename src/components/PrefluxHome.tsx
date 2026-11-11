@@ -149,6 +149,19 @@ export function PrefluxHome({
     sim,
     summary.minIdx,
   ]);
+  // Desktop: quando o gráfico principal sai da tela, um resumo da simulação acompanha a rolagem.
+  const [chartVisible, setChartVisible] = useState(true);
+  useEffect(() => {
+    const el = document.getElementById("previsao");
+    if (!el || typeof IntersectionObserver === "undefined") return;
+    const io = new IntersectionObserver(([entry]) => setChartVisible(entry.isIntersecting), {
+      rootMargin: "-80px 0px 0px 0px",
+    });
+    io.observe(el);
+    return () => io.disconnect();
+  }, []);
+  const overlayMin = overlay ? Math.min(...overlay.values) : null;
+
   const status = statusStyles[business.status.level];
   const suggested = business.options.find((o) => o.id === business.suggestion.optionId)!;
 
@@ -328,6 +341,24 @@ export function PrefluxHome({
             setas ← → do teclado.
           </span>
         </p>
+        {business.forecastSource && (
+          <p className="mt-3 rounded-xl border border-ok/25 bg-ok-soft px-3 py-2 text-xs leading-relaxed text-ink">
+            <strong className="text-ok">Curva calculada pelo motor do servidor.</strong>{" "}
+            {business.forecastSource.modelName} · erro médio (MAE) de{" "}
+            {formatBRL(business.forecastSource.mae)} contra {formatBRL(business.forecastSource.baselineMae)}{" "}
+            da média móvel de 28 dias
+            {business.forecastSource.improvementPct > 0
+              ? ` (−${business.forecastSource.improvementPct.toLocaleString("pt-BR")}%)`
+              : ""}{" "}
+            · faixa de 95% por{" "}
+            {business.forecastSource.monteCarloPaths.toLocaleString("pt-BR")} trajetórias de Monte
+            Carlo ·{" "}
+            {business.forecastSource.historySource === "observed_statement"
+              ? "treinado no extrato importado"
+              : "sem extrato suficiente: usa o padrão calibrado do segmento"}
+            .
+          </p>
+        )}
         {userChanges > 0 && (
           <p className="mt-3 rounded-xl bg-surface-2 px-3 py-2 text-xs font-medium text-primary-strong">
             Inclui {userChanges} {userChanges === 1 ? "ação registrada" : "ações registradas"} por
@@ -336,6 +367,40 @@ export function PrefluxHome({
           </p>
         )}
       </Card>
+
+      {overlay && overlayMin !== null && !chartVisible && (
+        <div className="sticky top-20 z-20 hidden h-0 lg:block">
+          <div className="view-in absolute right-0 top-0 flex max-w-full items-center gap-3 rounded-full border border-accent/40 bg-white py-1.5 pl-4 pr-1.5 text-xs shadow-lg">
+            <svg aria-hidden width="20" height="4" className="shrink-0 overflow-visible">
+              <line
+                x1="0"
+                x2="20"
+                y1="2"
+                y2="2"
+                stroke={SCENARIO_COLOR}
+                strokeWidth="3"
+                strokeDasharray="5 3"
+              />
+            </svg>
+            <span className="truncate text-ink" role="status">
+              <span className="font-semibold">{overlay.label}</span> · menor saldo{" "}
+              <span className="tabular-nums">{formatBRL(summary.min.central)}</span> →{" "}
+              <strong
+                className={`tabular-nums ${overlayMin < 0 ? "text-risk" : "text-ok"}`}
+              >
+                {formatBRL(overlayMin)}
+              </strong>
+            </span>
+            <button
+              type="button"
+              onClick={() => scrollTo("previsao")}
+              className="h-8 shrink-0 rounded-full bg-primary px-3 text-xs font-semibold text-white hover:bg-primary-strong"
+            >
+              Ver no gráfico ↑
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Grid de 2 colunas no desktop para análise e simuladores */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">

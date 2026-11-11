@@ -1,4 +1,6 @@
 import {
+  FORECAST_DAYS,
+  START_DATE,
   businesses,
   generateSeries,
   getOptionContent,
@@ -7,6 +9,8 @@ import {
   type BaseBusinessId,
   type Business,
   type BusinessOption,
+  type ForecastPoint,
+  type ForecastSource,
   type OperationalData,
   type OptionId,
   type Reason,
@@ -64,6 +68,21 @@ export function segmentDefaults(segment: CustomProfile["segment"]) {
   };
 }
 
+/** A curva do servidor só é usada se tiver os 60 dias a partir da data de referência e faixas coerentes. */
+export function isUsableForecast(points: ForecastPoint[] | undefined | null): boolean {
+  if (!Array.isArray(points) || points.length !== FORECAST_DAYS) return false;
+  if (points[0].date !== START_DATE) return false;
+  return points.every(
+    (p) =>
+      typeof p.date === "string" &&
+      Number.isFinite(p.central) &&
+      Number.isFinite(p.lower) &&
+      Number.isFinite(p.upper) &&
+      p.lower <= p.central &&
+      p.central <= p.upper,
+  );
+}
+
 const sigmaByTenure: Record<CustomProfile["tenure"], number> = {
   "Menos de 6 meses": 1.3,
   "De 6 meses a 2 anos": 1,
@@ -74,7 +93,11 @@ const sigmaByTenure: Record<CustomProfile["tenure"], number> = {
  * Monta um negócio a partir do onboarding. O ritmo de vendas vem de negócios parecidos
  * do mesmo segmento; o saldo inicial, o faturamento mensal e as contas fixas respeitam o informado.
  */
-export function buildCustomBusiness(profile: CustomProfile): {
+export function buildCustomBusiness(
+  profile: CustomProfile,
+  /** Curva calculada pelo motor do servidor; quando válida, substitui a série sintética local. */
+  server?: { points: ForecastPoint[]; source: ForecastSource } | null,
+): {
   business: Business;
   data: OperationalData;
 } {
@@ -109,7 +132,8 @@ export function buildCustomBusiness(profile: CustomProfile): {
       amount: -b.amount,
     })),
   };
-  const forecast = generateSeries(params);
+  const fromServer = !!server && isUsableForecast(server.points);
+  const forecast = fromServer ? server!.points : generateSeries(params);
   const summary = summarize(forecast);
   const level = levelOf(forecast);
   const totalBills = bills.reduce((sum, b) => sum + b.amount, 0);
@@ -215,6 +239,7 @@ export function buildCustomBusiness(profile: CustomProfile): {
       blockedReason: promoBlockedReason,
     },
     forecast,
+    forecastSource: fromServer ? server!.source : undefined,
   };
   business.suggestion.headline = getOptionContent(recommended, business).title;
 

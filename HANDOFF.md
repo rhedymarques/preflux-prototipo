@@ -1,6 +1,6 @@
 # Handoff Técnico Completo — `preflux-prototipo`
 
-> **Última atualização:** Sessão de ergonomia do Modo Desktop (seção 3.7): atalhos de teclado, correções do gráfico, tabela de contas a pagar e janelas modais.
+> **Última atualização:** Seção 3.8 — curva do motor do servidor no gráfico, Caixa por período com busca/ordenação e atalhos restantes (sobre a sessão de ergonomia desktop da seção 3.7).
 > **Instrução para o próximo agente:** Leia este documento junto com [`AGENTS.md`](AGENTS.md), [`README.md`](README.md) e [`GUIA_DO_GRUPO.md`](GUIA_DO_GRUPO.md) antes de modificar o código.
 
 ---
@@ -28,7 +28,7 @@
 | [`src/lib/receivables.ts`](src/lib/receivables.ts) | Regras de prazos e taxas por meio de pagamento (`paymentTerms`, incluindo repasse semanal `D+7` ou mensal `D+30` do Delivery) e cálculo de vendas retidas na semana (`pendingFromWeek`). |
 | [`src/lib/simulations.ts`](src/lib/simulations.ts) | Modelos matemáticos dos simuladores de **Desconto no Pix** (migração exponencial com retornos decrescentes, economia de MDR e limite de 20% da margem) e **Limite de Parcelas no Cartão** (ganho de liquidez em `D+30` vs. perda estimada de vendas). |
 | [`src/lib/customBusiness.ts`](src/lib/customBusiness.ts) | Construtor do negócio personalizado (`buildCustomBusiness`) criado no Onboarding ou editado no Perfil, escalando saldo inicial, vendas diárias, custos diários, incerteza (`sigma`) e faturamento mensal conforme os valores informados pelo usuário. |
-| [`src/components/Onboarding.tsx`](src/components/Onboarding.tsx) | Fluxo de boas-vindas em 3 passos: (1) Apresentação da Preflux; (2) Dados do negócio com preenchimento rápido (*Padaria da Ana*, *Boteco da Vila*, *Ateliê Sol*), saldo hoje e vendas/mês; (3) Conexão simulada de fontes (*Maquininha*, *Open Finance*, *Planilha CSV* com carga simulada e download de modelo) ou cadastro de compromissos fixos. |
+| [`src/components/Onboarding.tsx`](src/components/Onboarding.tsx) | Fluxo de boas-vindas em 5 passos: (1) Apresentação da Preflux; (2) Dados do negócio com preenchimento rápido (*Padaria da Ana*, *Boteco da Vila*, *Ateliê Sol*), saldo hoje e vendas/mês; (3) Conexão simulada de fontes (*Maquininha*, *Open Finance*, *Planilha CSV* com carga simulada e download de modelo); (4) Cadastro de compromissos fixos; (5) Resumo e entrada na previsão. |
 | [`src/components/AppScreens.tsx`](src/components/AppScreens.tsx) | Telas operacionais: `DashboardScreen` (aba `Início`), `SalesScreen` (aba `Vendas` com gráfico diário interativo e produtos escalados por período) e `CashScreen` (aba `Caixa diário` com filtro `Todos/Entradas/Saídas`, novo lançamento, baixa/estorno de contas e exclusão de lançamentos manuais). |
 | [`src/components/PrefluxHome.tsx`](src/components/PrefluxHome.tsx) | Tela principal da aba `Previsão`: seletor de horizonte (`30 dias` / `60 dias`), gráfico principal, cartão de situação com `DiagnosisBadge`, motivos do cenário, sugestão principal, lista comparativa das 5 medidas, simuladores Pix/Parcelas e acordeão metodológico. |
 | [`src/components/ForecastChart.tsx`](src/components/ForecastChart.tsx) | Gráfico SVG de linha + área de incerteza (IC 95%) + linha tracejada de cenário simulado + pílula automática do dia mais apertado (`Dia crítico · dd/mm` / `Mais apertado · dd/mm`) + inspeção por toque/mouse/teclado. |
@@ -153,6 +153,20 @@ Sessão motivada pelo uso do app em computador por um avaliador externo. Tudo ab
    - Títulos da barra superior encurtados e sem quebra de linha a 1366px; menu de empresas e aviso de notificação fecham com clique fora (e o menu com `Esc`); âncoras (`#previsao`, `#sugestao`) com `scroll-margin-top` para não ficarem sob a barra fixa.
 5. **Convenções criadas** (manter ao evoluir): classe `.pf-desktop` na raiz do `DesktopLayout` e `.pf-phone` no `<main>` da moldura de celular; qualquer nova janela modal deve usar `role="dialog"` (é assim que os atalhos globais sabem que devem ficar inativos).
 
+### 3.8. Pendências da Sessão 3.7 Resolvidas (Motor do Servidor no Gráfico, Caixa por Período e Atalhos Restantes)
+Verificado em navegador (Chromium, 1366×768) com o backend FastAPI local ativo e login OTP real.
+
+1. **Curva do motor do servidor no gráfico (`apiClient.ts`, `customBusiness.ts`, `App.tsx`, `PrefluxHome.tsx`)**:
+   - Com a API ativa **e** sessão real (login OTP no Perfil), a curva de 60 dias do negócio personalizado ("Meu negócio") passa a vir de `GET /api/company → mvpForecast.forecast` (Walk-Forward + 2.000 trajetórias de Monte Carlo). `parseServerForecast` normaliza a resposta e `isUsableForecast` exige 60 pontos a partir de `START_DATE` com `lower ≤ central ≤ upper`; qualquer falha volta para a série sintética local.
+   - `buildCustomBusiness(profile, server?)` recebe a curva, então status, motivos e medida sugerida são derivados dela. `applyLedger` continua deslocando a curva com os lançamentos locais (regra do estado derivado único preservada).
+   - `Business.forecastSource` guarda os metadados do modelo; a aba Previsão mostra uma nota verde "Curva calculada pelo motor do servidor" com modelo, MAE vs. baseline, nº de trajetórias e origem do histórico.
+   - A curva é recarregada ao alterar o perfil e ao entrar/sair da sessão (evento `SESSION_CHANGED_EVENT`).
+2. **Caixa diário no desktop (`AppScreens.tsx`)**: seletor de período (`Dia` / `7 dias` / `14 dias`, terminando no dia selecionado), busca sem distinção de acentos por descrição/categoria/forma de pagamento e ordenação (mais recentes, maior ou menor valor). Totais e título acompanham o período.
+3. **Previsão no desktop (`PrefluxHome.tsx`)**: quando o gráfico principal sai da tela com uma simulação/projeção ativa, um resumo fixo mostra o menor saldo antes → depois e o botão "Ver no gráfico ↑".
+4. **Atalhos adicionais**: `/` foca a busca do Caixa (Esc limpa/sai); `Alt+E` / `Alt+S` alternam Entrada/Saída na janela de lançamento. `Ctrl+P` segue sendo do navegador (o PDF fica em `P`).
+5. **Transparência**: a barra lateral exibe "Dados sintéticos · hoje = 15/09/2026".
+6. **Documentação**: docstring de `backend/forecasting.py` corrigido (o baseline é a média móvel de 28 dias, como no código); onboarding descrito com seus 5 passos reais.
+
 ---
 
 ## 4. Como Visualizar e Verificar o Projeto
@@ -167,7 +181,7 @@ Todos os comandos abaixo devem passar com código de saída `0`:
 
 ```bash
 pnpm typecheck      # Verifica tipos TypeScript (tsc --noEmit)
-pnpm test           # Executa os 13 testes automatizados do frontend/motor/PDF/atalhos (tests/engine.test.ts)
+pnpm test           # Executa os 14 testes automatizados do frontend/motor/PDF/atalhos/curva do servidor (tests/engine.test.ts)
 pnpm test:api       # Executa os 9 testes automatizados do backend FastAPI (backend/tests/test_mvp_backend.py)
 pnpm build          # Compila o bundle de produção em dist/ via Vite 8 (base: './')
 pnpm build:single   # Executa vite build + scripts/build-single.mjs gerando preflux_app.html
@@ -177,12 +191,12 @@ pnpm build:single   # Executa vite build + scripts/build-single.mjs gerando pref
 
 ## 5. O Que Continua Pendente / Próximos Passos (Fase 5 — Operação Externa e Piloto)
 
-0. **Pendências de produto observadas na sessão 3.7 (não implementadas)**:
-   - A curva exibida no app vem de `src/data/mockData.ts` + deslocamentos do `applyLedger`. `fetchServerForecastMeta` (`apiClient.ts`) não é chamado por nenhum componente: o motor Walk-Forward + Monte Carlo do backend ainda **não alimenta o gráfico**.
-   - "Hoje" é fixo em `START_DATE = 2026-09-15`; para uso diário real é preciso ancorar na data corrente.
-   - Na Previsão (desktop) o gráfico principal sai da tela enquanto se mexe nos simuladores da coluna direita; avaliar gráfico fixo (sticky) ou página mais curta.
-   - Caixa diário ainda navega um dia por vez; faltam visão por período, busca e ordenação nas movimentações.
-   - O onboarding tem 5 passos na interface (README/HANDOFF ainda descrevem 3). O docstring de `backend/forecasting.py` cita baseline "lag-7" e este documento cita "média móvel de 28 dias" — conferir qual vale.
+0. **Pendências de produto em aberto (ver seção 3.8 para o que já foi resolvido)**:
+   - **Data de referência fixa**: "hoje" continua sendo `START_DATE = 2026-09-15` no frontend e `date(2026, 9, 15)` em `backend/engine.py`. Não foi alterado de propósito: os 4 negócios de demonstração são calibrados para essa janela (contas pontuais de outubro, textos como "aperto perto do dia 10", testes). Ancorar na data corrente exige tornar a data um parâmetro por negócio (≈45 usos de `START_DATE`) e decidir o que acontece com os cenários de demonstração — é decisão de produto.
+   - **Dois motores, duas curvas**: para o mesmo perfil, a série sintética local (`generateSeries`) e o motor do servidor podem divergir bastante (no teste com o preset *Padaria da Ana*: menor saldo −R$ 17.931 local vs. +R$ 1.659 no servidor). Vale alinhar os priors de custo/margem dos dois lados.
+   - Lançamentos manuais do Caixa diário ficam só no `localStorage` (não são enviados a `/api/ledger/entries`); a curva do servidor recebe o deslocamento deles localmente via `applyLedger`.
+   - Os 4 negócios de demonstração continuam 100% sintéticos locais (não passam pelo backend).
+   - Caixa diário: o histórico sintético tem 14 dias; períodos maiores dependem de dados reais importados.
 
 1. **Configuração de Chaves Reais de Produção (Infraestrutura Externa)**:
    - Executar [`backend/schema_postgres_supabase.sql`](backend/schema_postgres_supabase.sql) em uma instância gerenciada do Supabase e definir as variáveis de ambiente `GEMINI_API_KEY` (ou `OPENAI_API_KEY`), `WHATSAPP_API_URL`, `WHATSAPP_API_TOKEN` e `PREFLUX_CRON_SECRET` no servidor de produção (as integrações HTTP foram validadas com transporte simulado em testes automatizados, pois não há chaves externas neste ambiente).
