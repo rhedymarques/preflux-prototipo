@@ -135,6 +135,7 @@ export function buildCustomBusiness(
     // 0,16 calibra a largura da faixa local com a que o Monte Carlo do servidor produz.
     sigma: Math.round(monthly * prior.sigmaRatio * 0.16 * sigmaByTenure[profile.tenure]),
     noise: Math.round(baseCfg.noise * salesScale),
+    bankingCalendar: { cardShare: prior.cardShare },
     scheduled: bills.map((b) => ({
       label: b.label,
       dayOfMonth: Math.min(28, Math.max(1, Math.round(b.day))),

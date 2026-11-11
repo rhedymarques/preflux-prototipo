@@ -426,3 +426,37 @@ test("Premissas compartilhadas: custos sem dupla contagem e série local no pata
   const heavyBills = [...typicalBills, { id: "b3", label: "Fornecedor", amount: 12000, day: 10 }];
   assert.ok(end({ ...profile, bills: heavyBills }) < end(profile) - 8000);
 });
+
+test("Calendário bancário na série local: boleto de sábado/feriado sai no próximo dia útil e bate com o Caixa", () => {
+  // 10/10/2026 é sábado e 12/10 é feriado nacional: o vencimento efetivo é terça, 13/10.
+  const profile = {
+    name: "Mercadinho Teste",
+    segment: "Alimentação" as const,
+    tenure: "Mais de 2 anos" as const,
+    source: "manual" as const,
+    bills: [{ id: "b1", label: "Fornecedor", amount: 12000, day: 10 }],
+    initialBalance: 20000,
+    monthlySales: 30000,
+  };
+  const { business, data } = buildCustomBusiness(profile);
+  const at = (iso: string) => business.forecast.find((p) => p.date === iso)!.central;
+  const delta = (iso: string) => at(iso) - at(isoAddDays(iso, -1));
+
+  assert.ok(delta("2026-10-10") > -3000, "o boleto não pode sair no sábado");
+  assert.ok(delta("2026-10-13") < -9000, "o boleto deve sair na terça, depois do feriado");
+
+  // A lista de contas a pagar mostra a mesma data em que a curva desconta.
+  const october = data.payables.filter((p) => p.description === "Fornecedor" && p.dueDate.startsWith("2026-10"));
+  assert.deepEqual(october.map((p) => p.dueDate), ["2026-10-13"]);
+
+  // Pagar a conta hoje tira a saída do dia 13/10 (sem deixar resíduo na curva).
+  const paid: PaidRecord[] = [{ payableId: october[0].id, businessId: "custom", paidDate: START_DATE }];
+  const after = applyLedger(business, data, [], paid).business.forecast;
+  const afterAt = (iso: string) => after.find((p) => p.date === iso)!.central;
+  assert.equal(afterAt("2026-10-12") - at("2026-10-12"), -12000);
+  assert.equal(afterAt("2026-10-13") - at("2026-10-13"), 0);
+
+  // Os negócios de demonstração não usam o calendário bancário (curvas calibradas à mão).
+  const bar = businesses.find((b) => b.id === "bar")!;
+  assert.equal(summarize(bar.forecast).min.date, "2026-10-13");
+});

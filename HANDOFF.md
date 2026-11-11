@@ -181,8 +181,10 @@ Problema encontrado na seção 3.8: para o mesmo perfil, a série local e o serv
 4. **Modo "somente vendas" no servidor**: a curva passa a usar a despesa típica do segmento em vez de custo zero. `coverageMode = "sales_only"` e a trava `marginLocked` continuam iguais.
 5. **Faixa de incerteza local** calibrada (fator 0,16 sobre `sigmaRatio`) para ter a largura que o Monte Carlo do servidor produz.
 6. **Resultado medido** (12 perfis: 4 segmentos × contas em 0%, 25% e 40% do faturamento; e os 3 presets do onboarding em navegador com a API local): saldo final de 60 dias a ~1–3% do faturamento do período entre os dois motores; larguras de faixa equivalentes. Presets: *Padaria da Ana* menor saldo R$ 2.513 (local) vs. R$ 542 (servidor), mesma data; *Boteco da Vila* fim R$ 18.306 vs. R$ 18.712; *Ateliê Sol* fim R$ 33.466 vs. R$ 32.649.
-7. **Diferença residual conhecida**: o servidor liquida cartão só em dia útil e desloca boletos para o próximo dia útil; a série local não. Em margens muito estreitas com contas grandes (Mercado com contas em 25% do faturamento) isso ainda pode mudar o sinal do menor saldo (R$ 5.348 local vs. −R$ 6.910 servidor).
-8. **Não afetado**: os 4 negócios de demonstração (`seriesConfig` em `mockData.ts`) continuam com suas curvas calibradas à mão. Testes de paridade: `test_cost_structure_shared_priors_and_calibration` (backend) e "Premissas compartilhadas…" (frontend) esperam os mesmos números.
+7. **Calendário bancário na série local** (`SeriesParams.bankingCalendar`, só no negócio personalizado): boletos que vencem em fim de semana/feriado saem no próximo dia útil e a parte de cartão das vendas só é liquidada em dia útil — como o servidor já fazia. `scheduledOccurrences(..., shiftToBusinessDay)` aplica o mesmo deslocamento às contas a pagar, então a data mostrada no Caixa é a mesma em que a curva desconta (e "marcar como paga" continua zerando a saída no dia certo).
+8. **Ruído do histórico sintético recentrado no servidor** (`build_operating_history_series`): a média amostral do ruído dos dias sem extrato virava lucro/prejuízo fictício projetado por 60 dias, diferente para cada empresa (a semente depende do nome). Agora o ruído é recentrado em zero.
+9. **Diferença residual conhecida**: o servidor mistura a previsão do modelo (peso 0,25 a 0,80 conforme o histórico) com o fluxo estrutural; a série local é só estrutural. Sobra ~1–2% do faturamento de 60 dias entre os dois. Em margem muito estreita com contas grandes isso ainda pode mudar o sinal do menor saldo (Mercado com contas em 25% do faturamento: R$ 5.348 local vs. −R$ 4.105 no servidor).
+10. **Não afetado**: os 4 negócios de demonstração (`seriesConfig` em `mockData.ts`) continuam com suas curvas calibradas à mão. Testes de paridade: `test_cost_structure_shared_priors_and_calibration` (backend) e "Premissas compartilhadas…" (frontend) esperam os mesmos números.
 
 ---
 
@@ -198,7 +200,7 @@ Todos os comandos abaixo devem passar com código de saída `0`:
 
 ```bash
 pnpm typecheck      # Verifica tipos TypeScript (tsc --noEmit)
-pnpm test           # Executa os 15 testes automatizados do frontend/motor/PDF/atalhos/curva do servidor/premissas (tests/engine.test.ts)
+pnpm test           # Executa os 16 testes automatizados do frontend/motor/PDF/atalhos/curva do servidor/premissas/calendário bancário (tests/engine.test.ts)
 pnpm test:api       # Executa os 10 testes automatizados do backend FastAPI (backend/tests/test_mvp_backend.py)
 pnpm build          # Compila o bundle de produção em dist/ via Vite 8 (base: './')
 pnpm build:single   # Executa vite build + scripts/build-single.mjs gerando preflux_app.html
@@ -209,8 +211,7 @@ pnpm build:single   # Executa vite build + scripts/build-single.mjs gerando pref
 ## 5. O Que Continua Pendente / Próximos Passos (Fase 5 — Operação Externa e Piloto)
 
 0. **Pendências de produto em aberto (ver seção 3.8 para o que já foi resolvido)**:
-   - **Data de referência fixa**: "hoje" continua sendo `START_DATE = 2026-09-15` no frontend e `date(2026, 9, 15)` em `backend/engine.py`. Não foi alterado de propósito: os 4 negócios de demonstração são calibrados para essa janela (contas pontuais de outubro, textos como "aperto perto do dia 10", testes). Ancorar na data corrente exige tornar a data um parâmetro por negócio (≈45 usos de `START_DATE`) e decidir o que acontece com os cenários de demonstração — é decisão de produto.
-   - **Timing de liquidação na série local**: os dois motores já partem das mesmas premissas (seção 3.9), mas a série local ainda não modela liquidação de cartão em dia útil nem deslocamento de boletos por feriado/fim de semana, como o servidor faz.
+   - **Data de referência fixa**: "hoje" continua sendo `START_DATE = 2026-09-15` no frontend e `date(2026, 9, 15)` em `backend/engine.py`. Não foi alterado de propósito: os 4 negócios de demonstração são calibrados para essa janela (contas pontuais de outubro, textos como "aperto perto do dia 10", testes). Ancorar "Meu negócio" na data corrente exige (a) tornar a data um parâmetro por negócio (≈45 usos de `START_DATE`) e (b) uma definição de produto que ainda não existe: o perfil guarda um "saldo hoje" sem data; com o calendário andando, a curva recomeçaria todo dia do mesmo saldo. É preciso guardar "saldo em DD/MM" e decidir como ele avança sem extrato (só lançamentos manuais? importação obrigatória?).
    - Lançamentos manuais do Caixa diário ficam só no `localStorage` (não são enviados a `/api/ledger/entries`); a curva do servidor recebe o deslocamento deles localmente via `applyLedger`.
    - Os 4 negócios de demonstração continuam 100% sintéticos locais (não passam pelo backend).
    - Caixa diário: o histórico sintético tem 14 dias; períodos maiores dependem de dados reais importados.
