@@ -4,7 +4,10 @@ import { formatAxisBRL, formatBRL, formatDayLabel, formatShortDate } from "../li
 import { niceTicks, summarize } from "../lib/forecast";
 import { useElementWidth } from "./useElementWidth";
 
-const PAD = { top: 14, right: 10, bottom: 26, left: 52 };
+const PAD_COMPACT = { top: 14, right: 10, bottom: 26, left: 62 };
+const PAD_WIDE = { top: 18, right: 16, bottom: 32, left: 78 };
+/** A partir desta largura o gráfico usa a tipografia e as marcações de desktop. */
+const WIDE_FROM = 720;
 
 export const SCENARIO_COLOR = "#EF8D2A";
 
@@ -13,7 +16,8 @@ export function ForecastChart({
   businessName,
   scenario,
   scenarioLabel = "Com o ajuste simulado",
-  height: HEIGHT = 208,
+  height: baseHeight = 208,
+  expand = false,
 }: {
   points: ForecastPoint[];
   businessName: string;
@@ -21,12 +25,20 @@ export function ForecastChart({
   scenario?: number[];
   scenarioLabel?: string;
   height?: number;
+  /** Em telas largas (desktop), cresce em altura para manter a proporção legível. */
+  expand?: boolean;
 }) {
   const [wrapRef, width] = useElementWidth<HTMLDivElement>();
   const [active, setActive] = useState<number | null>(null);
   const gradId = useId();
   const descId = useId();
   const summary = useMemo(() => summarize(points), [points]);
+
+  const wide = width >= WIDE_FROM;
+  const PAD = wide ? PAD_WIDE : PAD_COMPACT;
+  const HEIGHT =
+    expand && wide ? Math.round(Math.min(420, Math.max(300, width * 0.34))) : baseHeight;
+  const axisText = wide ? "text-[12px]" : "text-[10px]";
 
   const n = points.length;
   const innerW = Math.max(width - PAD.left - PAD.right, 10);
@@ -59,7 +71,7 @@ export function ForecastChart({
     ?.map((v, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${y(v).toFixed(1)}`)
     .join("");
 
-  const step = n > 31 ? 10 : 5;
+  const step = wide ? (n > 31 ? 7 : 3) : n > 31 ? 10 : 5;
   const xTicks = points.map((_, i) => i).filter((i) => i % step === 0);
 
   const pick = (e: PointerEvent<SVGSVGElement>) => {
@@ -81,6 +93,10 @@ export function ForecastChart({
     e.preventDefault();
     setActive(next);
   };
+
+  const pillW = wide ? 148 : 112;
+  const pillH = wide ? 24 : 18;
+  const tipW = wide ? 232 : 184;
 
   const ap = active !== null ? points[active] : null;
   const tipAbove = ap ? y(ap.upper) > 70 : true;
@@ -131,7 +147,7 @@ export function ForecastChart({
               x={PAD.left - 8}
               y={y(t) + 4}
               textAnchor="end"
-              className="fill-muted text-[10px] tabular-nums"
+              className={`fill-muted ${axisText} tabular-nums`}
             >
               {formatAxisBRL(t)}
             </text>
@@ -149,14 +165,6 @@ export function ForecastChart({
           strokeWidth={1.25}
           strokeDasharray="4 4"
         />
-        <text
-          x={width - PAD.right}
-          y={y(0) - 5}
-          textAnchor="end"
-          className="fill-muted text-[10px] font-medium"
-        >
-          R$ 0
-        </text>
 
         <path
           d={linePath}
@@ -194,27 +202,28 @@ export function ForecastChart({
           {active === null && HEIGHT >= 180 && (
             <g
               transform={`translate(${Math.min(
-                Math.max(x(summary.minIdx), PAD.left + 58),
-                width - PAD.right - 58,
+                Math.max(x(summary.minIdx), PAD.left + pillW / 2 + 2),
+                width - PAD.right - pillW / 2 - 2,
               ).toFixed(1)}, ${(
-                y(summary.min.central) + (y(summary.min.central) > HEIGHT - PAD.bottom - 28 ? -14 : 18)
+                y(summary.min.central) +
+                (y(summary.min.central) > HEIGHT - PAD.bottom - 32 ? -(pillH - 2) : pillH + 2)
               ).toFixed(1)})`}
             >
               <rect
-                x={-56}
-                y={-10}
-                width={112}
-                height={18}
-                rx={9}
+                x={-pillW / 2}
+                y={-pillH / 2 - 1}
+                width={pillW}
+                height={pillH}
+                rx={pillH / 2}
                 fill={summary.min.central < 0 ? "#FDEEEC" : "#FFF4E5"}
                 stroke={summary.min.central < 0 ? "#B42318" : "#C2410C"}
                 strokeOpacity={0.35}
               />
               <text
                 x={0}
-                y={2.5}
+                y={wide ? 3.5 : 2.5}
                 textAnchor="middle"
-                className={`text-[9.5px] font-semibold tabular-nums ${
+                className={`${wide ? "text-[12px]" : "text-[9.5px]"} font-semibold tabular-nums ${
                   summary.min.central < 0 ? "fill-risk" : "fill-warn"
                 }`}
               >
@@ -229,9 +238,9 @@ export function ForecastChart({
           <text
             key={i}
             x={x(i)}
-            y={HEIGHT - 8}
+            y={HEIGHT - (wide ? 10 : 8)}
             textAnchor="middle"
-            className="fill-muted text-[10px] tabular-nums"
+            className={`fill-muted ${axisText} tabular-nums`}
           >
             {formatShortDate(points[i].date)}
           </text>
@@ -271,9 +280,10 @@ export function ForecastChart({
 
       {ap && active !== null && (
         <div
-          className="pointer-events-none absolute z-10 w-[184px] rounded-xl border border-line bg-white/95 px-3 py-2 shadow-lg backdrop-blur"
+          className="pointer-events-none absolute z-10 rounded-xl border border-line bg-white/95 px-3 py-2 shadow-lg backdrop-blur"
           style={{
-            left: Math.min(Math.max(x(active) - 92, 4), Math.max(width - 188, 4)),
+            width: tipW,
+            left: Math.min(Math.max(x(active) - tipW / 2, 4), Math.max(width - tipW - 4, 4)),
             top: tipAbove ? 2 : Math.max(HEIGHT - (scenario ? 124 : 104), 2),
           }}
         >

@@ -239,6 +239,7 @@ export function PrefluxHome({
             scenario={overlay?.values}
             scenarioLabel={overlay?.label}
             height={240}
+            expand
           />
         </div>
         <ul className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-muted">
@@ -320,8 +321,12 @@ export function PrefluxHome({
             Ocultar simulação do gráfico
           </button>
         )}
-        <p className="mt-2 text-[11px] text-muted">
-          Toque no gráfico para ver o valor de cada dia.
+        <p className="mt-2 text-[11px] text-muted lg:text-xs">
+          <span className="lg:hidden">Toque no gráfico para ver o valor de cada dia.</span>
+          <span className="hidden lg:inline">
+            Passe o mouse sobre o gráfico para ver o valor de cada dia — ou clique nele e use as
+            setas ← → do teclado.
+          </span>
         </p>
         {userChanges > 0 && (
           <p className="mt-3 rounded-xl bg-surface-2 px-3 py-2 text-xs font-medium text-primary-strong">

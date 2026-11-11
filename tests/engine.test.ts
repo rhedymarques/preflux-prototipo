@@ -297,3 +297,30 @@ test("Gerador de Relatório Executivo de Caixa (PDF/HTML 1 página) inclui gráf
   assert.ok(html.includes("dados sintéticos"));
   assert.ok(html.includes("UFSCar Labs"));
 });
+
+test("Atalhos de teclado: teclas mapeiam para ações e respeitam modificadores e campos de texto", async () => {
+  const { resolveHotkey, isTypingTarget, HOTKEY_HELP } = await import("../src/lib/hotkeys.ts");
+
+  assert.deepEqual(resolveHotkey({ key: "n" }), { type: "new-entry", preset: "entry" });
+  assert.deepEqual(resolveHotkey({ key: "N" }), { type: "new-entry", preset: "entry" });
+  assert.deepEqual(resolveHotkey({ key: "v" }), { type: "new-entry", preset: "sale" });
+  assert.deepEqual(resolveHotkey({ key: "c" }), { type: "new-entry", preset: "bill" });
+  assert.deepEqual(resolveHotkey({ key: "2" }), { type: "tab", tab: "preflux" });
+  assert.deepEqual(resolveHotkey({ key: "4" }), { type: "tab", tab: "caixa" });
+  assert.deepEqual(resolveHotkey({ key: "Escape" }), { type: "escape" });
+  assert.deepEqual(resolveHotkey({ key: "?" }), { type: "help" });
+
+  // Ctrl/Cmd/Alt nunca são sequestrados (Ctrl+N, Ctrl+P, Ctrl+C continuam do navegador).
+  assert.equal(resolveHotkey({ key: "n", ctrlKey: true }), null);
+  assert.equal(resolveHotkey({ key: "p", metaKey: true }), null);
+  assert.equal(resolveHotkey({ key: "c", altKey: true }), null);
+  assert.equal(resolveHotkey({ key: "x" }), null);
+
+  assert.equal(isTypingTarget({ tagName: "INPUT" }), true);
+  assert.equal(isTypingTarget({ tagName: "SELECT" }), true);
+  assert.equal(isTypingTarget({ tagName: "DIV", isContentEditable: true }), true);
+  assert.equal(isTypingTarget({ tagName: "BUTTON" }), false);
+  assert.equal(isTypingTarget(null), false);
+
+  assert.ok(HOTKEY_HELP.length >= 10);
+});

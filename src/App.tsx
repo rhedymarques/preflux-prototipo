@@ -47,6 +47,8 @@ import { Onboarding } from "./components/Onboarding";
 import { ProfileScreen } from "./components/ProfileScreen";
 import { PrefluxBrand, PrefluxIcon } from "./components/PrefluxBrand";
 import { checkApiHealth, syncCompanyToBackend } from "./lib/apiClient";
+import { HOTKEY_HELP, isTypingTarget, resolveHotkey } from "./lib/hotkeys";
+import { printExecutivePdfReport } from "./lib/report";
 
 type Tab = "inicio" | "vendas" | "caixa" | "preflux";
 type DemoScreen = "onboarding" | Tab;
@@ -94,6 +96,7 @@ export default function App() {
   const homeScroll = useRef(0);
   const prevViewKey = useRef<string>("inicio");
   const [apiOnline, setApiOnline] = useState(false);
+  const [helpOpen, setHelpOpen] = useState(false);
   const [viewMode, setViewMode] = useState<"desktop" | "mobile">(() => {
     if (typeof window !== "undefined") {
       const saved = localStorage.getItem("preflux-view-mode");
@@ -176,14 +179,18 @@ export default function App() {
         : "home";
 
   // Ao trocar de tela: só restaura rolagem ao voltar de um detalhe (detail-*) para Previsão (home).
+  // No celular rola o <main> da moldura; no desktop rola a própria janela.
   useLayoutEffect(() => {
-    const el = scrollRef.current;
-    if (!el) return;
     const returningFromDetail =
       viewKey === "home" && prevViewKey.current.startsWith("detail-");
-    el.scrollTop = returningFromDetail ? homeScroll.current : 0;
+    const top = returningFromDetail ? homeScroll.current : 0;
+    const el = scrollRef.current;
+    if (el) el.scrollTop = top;
+    else window.scrollTo(0, top);
     prevViewKey.current = viewKey;
-  }, [viewKey]);
+  }, [viewKey, onboarding]);
+
+  const currentScroll = () => scrollRef.current?.scrollTop ?? window.scrollY;
 
   useEffect(() => {
     if (!pendingScroll || viewKey !== "home") return;
@@ -199,7 +206,7 @@ export default function App() {
   };
 
   const openOption = (id: OptionId) => {
-    homeScroll.current = scrollRef.current?.scrollTop ?? 0;
+    homeScroll.current = currentScroll();
     setDetail(id);
   };
 
@@ -343,6 +350,58 @@ export default function App() {
     setTab(screen);
   };
 
+  // Atalhos de teclado globais (N, V, C, 1–4, H, P, vírgula, ?, Esc).
+  const hotkeyHandler = useRef<(e: KeyboardEvent) => void>(() => {});
+  hotkeyHandler.current = (e) => {
+    const action = resolveHotkey(e);
+    if (!action || e.defaultPrevented) return;
+    if (action.type === "escape") {
+      // Janelas modais (role="dialog") tratam o próprio Esc.
+      if (helpOpen) setHelpOpen(false);
+      else if (document.querySelector('[role="dialog"]')) return;
+      else if (notifOpen) setNotifOpen(false);
+      else if (toast) setToast(null);
+      else if (profileOpen) setProfileOpen(false);
+      else if (tab === "preflux" && detail) setDetail(null);
+      return;
+    }
+    if (isTypingTarget(e.target) || e.repeat) return;
+    if (action.type === "help") {
+      e.preventDefault();
+      setHelpOpen((v) => !v);
+      return;
+    }
+    if (onboarding || helpOpen || document.querySelector('[role="dialog"]')) return;
+    e.preventDefault();
+    setNotifOpen(false);
+    switch (action.type) {
+      case "new-entry":
+        setProfileOpen(false);
+        openCashEntry(action.preset);
+        break;
+      case "tab":
+        setProfileOpen(false);
+        setDetail(null);
+        homeScroll.current = 0;
+        setTab(action.tab);
+        break;
+      case "toggle-horizon":
+        if (tab === "preflux" && !profileOpen) setHorizon((h) => (h === 60 ? 30 : 60));
+        break;
+      case "report":
+        printExecutivePdfReport({ business, horizon, activeOptionOverlays, customProfile });
+        break;
+      case "profile":
+        setProfileOpen((v) => !v);
+        break;
+    }
+  };
+  useEffect(() => {
+    const listener = (e: KeyboardEvent) => hotkeyHandler.current(e);
+    window.addEventListener("keydown", listener);
+    return () => window.removeEventListener("keydown", listener);
+  }, []);
+
   const tightDate = formatShortDate(summarize(business.forecast).min.date);
   const notificationMessage =
     business.status.level === "positive"
@@ -410,6 +469,7 @@ export default function App() {
             onUnmarkPaid={unmarkPaid}
             openRequest={cashOpenRequest}
             preset={cashPreset}
+            onOpenHandled={() => setCashOpenRequest(0)}
           />
         ) : detail ? (
           <OptionDetail
@@ -489,9 +549,11 @@ export default function App() {
           payables={data.payables}
           activeOptionOverlays={activeOptionOverlays}
           customProfile={customProfile}
+          onOpenShortcuts={() => setHelpOpen(true)}
         >
           {renderActiveScreen()}
         </DesktopLayout>
+        {helpOpen && <ShortcutsHelp onClose={() => setHelpOpen(false)} />}
         {toast && (
           <div
             role="status"
@@ -545,6 +607,7 @@ export default function App() {
           />
 
           <div className="flex w-full flex-col items-center sm:w-auto">
+            {helpOpen && <ShortcutsHelp onClose={() => setHelpOpen(false)} />}
             {/* Moldura do celular */}
             <div className="w-full sm:w-auto sm:rounded-[58px] sm:bg-[#0E1C26] sm:p-[12px] sm:shadow-[0_40px_80px_-30px_rgba(14,28,38,0.55),inset_0_0_0_2px_#2A3A46]">
               <div className="relative flex h-[100dvh] w-full flex-col overflow-hidden bg-surface sm:h-[clamp(560px,calc(100dvh-150px),780px)] sm:w-[390px] sm:rounded-[46px]">
@@ -641,7 +704,7 @@ export default function App() {
                     {/* Conteúdo rolável */}
                     <main
                       ref={scrollRef}
-                      className="no-scrollbar relative flex-1 overflow-y-auto overscroll-contain"
+                      className="pf-phone no-scrollbar relative flex-1 overflow-y-auto overscroll-contain"
                     >
                       {renderActiveScreen()}
                     </main>
@@ -753,7 +816,7 @@ function BrandPanel({
           <button
             type="button"
             onClick={onToggleViewMode}
-            className="flex w-full items-center justify-center gap-2.5 rounded-2xl bg-primary px-4 py-3 text-sm font-semibold text-white shadow-md transition hover:bg-primary-hover active:scale-[0.99]"
+            className="flex w-full items-center justify-center gap-2.5 rounded-2xl bg-primary px-4 py-3 text-sm font-semibold text-white shadow-md transition hover:bg-primary-strong active:scale-[0.99]"
           >
             <Monitor className="size-4.5" />
             <span>Alternar para Modo Desktop (Tela Cheia)</span>
@@ -848,6 +911,58 @@ function BrandPanel({
         </div>
       </section>
     </aside>
+  );
+}
+
+function ShortcutsHelp({ onClose }: { onClose: () => void }) {
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="atalhos-title"
+      onClick={onClose}
+      className="fixed inset-0 z-[60] flex items-center justify-center bg-ink/50 p-4 backdrop-blur-xs"
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="view-in max-h-[90dvh] w-full max-w-lg overflow-y-auto rounded-3xl bg-white p-6 shadow-2xl"
+      >
+        <div className="flex items-center justify-between gap-3">
+          <h2 id="atalhos-title" className="text-xl font-bold text-ink">
+            Atalhos de teclado
+          </h2>
+          <button
+            type="button"
+            autoFocus
+            onClick={onClose}
+            aria-label="Fechar atalhos"
+            className="grid size-10 place-items-center rounded-full bg-surface-2 text-ink hover:bg-surface-3"
+          >
+            <X aria-hidden className="size-5" />
+          </button>
+        </div>
+        <p className="mt-1 text-sm text-muted">
+          Funcionam em qualquer tela, desde que você não esteja digitando em um campo.
+        </p>
+        <dl className="mt-4 divide-y divide-line">
+          {HOTKEY_HELP.map((item) => (
+            <div key={item.label} className="flex items-center justify-between gap-4 py-2.5">
+              <dt className="text-sm text-ink">{item.label}</dt>
+              <dd className="flex shrink-0 items-center gap-1">
+                {item.keys.map((k) => (
+                  <kbd
+                    key={k}
+                    className="min-w-7 rounded-md border border-line-strong bg-surface px-2 py-1 text-center text-xs font-semibold text-ink shadow-[0_1px_0_var(--color-line-strong)]"
+                  >
+                    {k}
+                  </kbd>
+                ))}
+              </dd>
+            </div>
+          ))}
+        </dl>
+      </div>
+    </div>
   );
 }
 
