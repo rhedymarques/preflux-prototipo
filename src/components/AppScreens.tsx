@@ -387,12 +387,16 @@ export function SalesScreen({
   const previous = data.dailySales.slice(-(period * 2), -period);
   const total = sales.reduce((sum, d) => sum + d.total, 0);
   const count = sales.reduce((sum, d) => sum + d.count, 0);
-  // Para 30 dias não há período anterior completo no histórico; usamos uma referência sintética.
+  // Com vendas reais importadas, só compara quando há um período anterior completo; na
+  // simulação, para 30 dias usa-se uma referência sintética (não há histórico anterior).
+  const realSales = Boolean(data.importedSales);
+  const comparable = !realSales || previous.length === period;
   const previousTotal = previous.reduce((sum, d) => sum + d.total, 0) || total * 0.94;
   const previousCount = previous.reduce((sum, d) => sum + d.count, 0) || count * 0.96;
   const ticket = total / Math.max(count, 1);
   const previousTicket = previousTotal / Math.max(previousCount, 1);
-  const pct = (now: number, before: number) => ((now - before) / Math.max(before, 1)) * 100;
+  const pct = (now: number, before: number) =>
+    comparable ? ((now - before) / Math.max(before, 1)) * 100 : null;
   const variation = pct(total, previousTotal);
   const maxSale = Math.max(...sales.map((d) => d.total), 1);
   const terms = useMemo(
@@ -420,7 +424,15 @@ export function SalesScreen({
         </div>
       </header>
 
-      <SimulatedHistoryNotice custom={business.custom} what="Vendas e produtos" />
+      {data.importedSales ? (
+        <p className="rounded-xl border border-ok/25 bg-ok-soft px-3 py-2 text-[13px] leading-snug text-ink">
+          <strong className="text-ok">Vendas por dia da sua planilha.</strong> {data.importedSales.days}{" "}
+          dias desde {dateBR(data.importedSales.from)}, contando as linhas de venda. Formas de
+          pagamento e produtos ainda são estimativas do segmento.
+        </p>
+      ) : (
+        <SimulatedHistoryNotice custom={business.custom} what="Vendas e produtos" />
+      )}
 
       <div
         className="grid grid-cols-3 gap-1 rounded-full bg-surface-3/70 p-1"
@@ -631,14 +643,18 @@ export function SalesScreen({
   );
 }
 
-function Kpi({ label, value, change }: { label: string; value: string; change: number }) {
+function Kpi({ label, value, change }: { label: string; value: string; change: number | null }) {
   return (
     <div className="min-w-0 rounded-2xl border border-line bg-white p-3 shadow-card">
       <p className="text-[10px] leading-tight text-muted">{label}</p>
       <p className="mt-2 truncate text-[14px] font-bold tabular-nums text-ink">{value}</p>
-      <p className={`mt-1 text-[10px] font-semibold ${change >= 0 ? "text-ok" : "text-risk"}`}>
-        {change >= 0 ? "↑" : "↓"} {Math.abs(change).toFixed(1).replace(".", ",")}%
-      </p>
+      {change === null ? (
+        <p className="mt-1 text-[10px] font-medium text-muted">sem período anterior</p>
+      ) : (
+        <p className={`mt-1 text-[10px] font-semibold ${change >= 0 ? "text-ok" : "text-risk"}`}>
+          {change >= 0 ? "↑" : "↓"} {Math.abs(change).toFixed(1).replace(".", ",")}%
+        </p>
+      )}
     </div>
   );
 }

@@ -1,4 +1,4 @@
-import type { CustomProfile } from "./customBusiness";
+import { dailyHistoryForBills, type CustomProfile } from "./customBusiness";
 import type { ForecastPoint, ForecastSource } from "../data/mockData";
 import type { LedgerEntry, PaidRecord } from "./ledger";
 import type { PendingLedgerOps } from "./ledgerSync";
@@ -203,7 +203,11 @@ export async function syncCompanyToBackend(profile: CustomProfile): Promise<void
         fixedCostsComplete: profile.fixedCostsComplete ?? false,
         // Só os totais diários do extrato importado seguem para o servidor (treino do modelo);
         // as linhas do extrato ficam no dispositivo.
-        dailyHistory: profile.dailyHistory,
+        dailyHistory: dailyHistoryForBills(
+          profile.dailyHistory,
+          profile.importedBillKeys,
+          profile.bills,
+        ),
         bills: profile.bills,
       }),
     });

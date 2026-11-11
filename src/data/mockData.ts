@@ -175,6 +175,11 @@ export interface OperationalData {
    * (em vez das movimentações de exemplo). `from` é a data mais antiga disponível.
    */
   importedHistory?: { from: string; count: number };
+  /**
+   * Presente quando "vendas por dia" vêm de uma planilha importada (linhas de vendas), e não da
+   * simulação. `from` é o primeiro dia coberto; antes dele não há comparação possível.
+   */
+  importedSales?: { from: string; days: number };
 }
 
 // ---------------------------------------------------------------------------
