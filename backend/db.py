@@ -17,6 +17,8 @@ import uuid
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from .calendar_br import current_reference_date
+
 
 DEFAULT_DB_PATH = os.environ.get(
     "PREFLUX_SQLITE_PATH",
@@ -73,6 +75,7 @@ def init_db(db_path: Optional[str] = None) -> None:
                 coverage_mode TEXT NOT NULL DEFAULT 'full_cash',
                 encumbered_receivables_pct REAL NOT NULL DEFAULT 0.0,
                 history_days INTEGER NOT NULL DEFAULT 14,
+                balance_date TEXT,
                 updated_at INTEGER NOT NULL
             );
 
@@ -145,6 +148,10 @@ def init_db(db_path: Optional[str] = None) -> None:
             );
             """
         )
+        # Migração de bancos criados antes da data do saldo existir.
+        columns = {row["name"] for row in conn.execute("PRAGMA table_info(companies)").fetchall()}
+        if "balance_date" not in columns:
+            conn.execute("ALTER TABLE companies ADD COLUMN balance_date TEXT")
     conn.close()
 
 
@@ -365,6 +372,8 @@ def get_company_state(company_id: str, user_id: str, db_path: Optional[str] = No
         "coverageMode": coverage_mode,
         "encumberedReceivablesPct": comp["encumbered_receivables_pct"],
         "historyDays": comp["history_days"],
+        # Data em que `initialBalance` foi informado; lançamentos anteriores já estão nesse saldo.
+        "balanceDate": comp["balance_date"],
         "bills": bills,
         "entries": entries,
         "paid": paid,
@@ -395,6 +404,14 @@ def upsert_company_profile(
     elif not coverage_mode:
         coverage_mode = comp["coverage_mode"]
 
+    # A data do saldo acompanha o saldo: vem do cliente quando informada; se só o saldo mudou
+    # (ex.: importação de extrato), passa a ser a data corrente do servidor.
+    balance_date = comp["balance_date"]
+    if payload.get("balanceDate"):
+        balance_date = str(payload["balanceDate"])[:10]
+    elif "initialBalance" in payload and float(payload["initialBalance"]) != float(comp["initial_balance"]):
+        balance_date = current_reference_date().isoformat()
+
     with conn:
         conn.execute(
             """
@@ -409,6 +426,7 @@ def upsert_company_profile(
                 coverage_mode = ?,
                 encumbered_receivables_pct = ?,
                 history_days = ?,
+                balance_date = ?,
                 updated_at = ?
             WHERE id = ? AND owner_user_id = ?
             """,
@@ -423,6 +441,7 @@ def upsert_company_profile(
                 coverage_mode,
                 float(payload.get("encumberedReceivablesPct", comp["encumbered_receivables_pct"])),
                 int(payload.get("historyDays", comp["history_days"])),
+                balance_date,
                 int(time.time()),
                 company_id,
                 user_id,
@@ -450,17 +469,84 @@ def upsert_company_profile(
     return get_company_state(company_id, user_id, db_path=db_path)
 
 
+def replace_company_ledger(
+    company_id: str,
+    user_id: str,
+    entries: List[Dict[str, Any]],
+    paid: List[Dict[str, Any]],
+    db_path: Optional[str] = None,
+) -> Optional[Dict[str, Any]]:
+    """
+    Substitui os lançamentos manuais e as baixas de uma empresa pelo conjunto enviado pelo app
+    (o app é a fonte da verdade do caixa manual). Lançamentos conciliados de importação
+    (`reconciled_acquirer = 1`) são preservados.
+    """
+    conn = get_connection(db_path)
+    owned = conn.execute(
+        "SELECT 1 FROM companies WHERE id = ? AND owner_user_id = ?",
+        (company_id, user_id),
+    ).fetchone()
+    if not owned:
+        conn.close()
+        return None
+    now = int(time.time())
+    with conn:
+        conn.execute(
+            "DELETE FROM ledger_entries WHERE company_id = ? AND reconciled_acquirer = 0",
+            (company_id,),
+        )
+        conn.execute("DELETE FROM paid_records WHERE company_id = ?", (company_id,))
+        for offset, e in enumerate(entries):
+            conn.execute(
+                """
+                INSERT OR REPLACE INTO ledger_entries (
+                    id, company_id, kind, amount, method, description, category,
+                    date, future, due_date, installments, reconciled_acquirer, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
+                """,
+                (
+                    str(e["id"]),
+                    company_id,
+                    "out" if e.get("kind") == "out" else "in",
+                    float(e.get("amount") or 0.0),
+                    str(e.get("method") or "Pix"),
+                    str(e.get("description") or ""),
+                    str(e.get("category") or "Geral"),
+                    str(e.get("date"))[:10],
+                    1 if e.get("future") else 0,
+                    (str(e["dueDate"])[:10] if e.get("dueDate") else None),
+                    max(1, int(e.get("installments") or 1)),
+                    # Preserva a ordem enviada (mais recente primeiro) na leitura por created_at DESC.
+                    now - offset,
+                ),
+            )
+        for p in paid:
+            conn.execute(
+                "INSERT OR REPLACE INTO paid_records (company_id, payable_id, paid_date) VALUES (?, ?, ?)",
+                (company_id, str(p["payableId"]), str(p.get("paidDate"))[:10]),
+            )
+    conn.close()
+    return get_company_state(company_id, user_id, db_path=db_path)
+
+
 def upsert_history_daily(
     company_id: str,
     daily_rows: List[Dict[str, Any]],
     db_path: Optional[str] = None,
+    replace: bool = False,
 ) -> int:
-    """Persiste agregados diários de entradas/saídas importados (.OFX/.CSV) sem duplicar ledger_entries."""
-    if not daily_rows:
+    """
+    Persiste agregados diários de entradas/saídas importados (.OFX/.CSV) sem duplicar ledger_entries.
+    Com `replace=True` o conjunto enviado substitui o histórico anterior da empresa (o app manda
+    sempre a última importação inteira).
+    """
+    if not daily_rows and not replace:
         return 0
     conn = get_connection(db_path)
     count = 0
     with conn:
+        if replace:
+            conn.execute("DELETE FROM history_daily WHERE company_id = ?", (company_id,))
         for row in daily_rows:
             day_date = str(row.get("date") or "").strip()[:10]
             if not day_date:

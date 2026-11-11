@@ -11,9 +11,12 @@ Implementa:
 from __future__ import annotations
 
 import json
+import math
+import re
+import unicodedata
 from datetime import date, timedelta
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from .ai_client import (
     HttpTransport,
@@ -29,14 +32,25 @@ from .forecasting import fit_and_simulate_forecast
 _PRIORS_PATH = Path(__file__).resolve().parent.parent / "shared" / "segment_priors.json"
 _PRIORS_FILE: Dict[str, Any] = json.loads(_PRIORS_PATH.read_text(encoding="utf-8"))
 DAYS_PER_MONTH: float = float(_PRIORS_FILE["daysPerMonth"])
-MONDAY_FACTOR: float = float(_PRIORS_FILE["mondayFactor"])
+MONTH_START_DIP_DAYS: int = int(_PRIORS_FILE["monthStartDipDays"])
+DELIVERY_PLANS: Dict[str, Dict[str, float]] = dict(_PRIORS_FILE["deliveryPlans"])
+DEFAULT_DELIVERY_PLAN: Dict[str, float] = dict(_PRIORS_FILE["defaultDeliveryPlan"])
+OVERDUE_LOOKBACK_DAYS: int = int(_PRIORS_FILE["overdueLookbackDays"])
+FORECAST_DAYS = 60
+
+# Data de referência dos dados de demonstração. Só vale quando quem chama não informa a data;
+# as rotas da API e os jobs agendados passam a data corrente (calendar_br.current_reference_date).
+DEMO_REFERENCE_DATE = date(2026, 9, 15)
 
 # Premissas por segmento — fonte única em shared/segment_priors.json, a mesma lida pelo frontend
 # (src/lib/segmentPriors.ts), para que a série local e o motor do servidor partam dos mesmos números.
 SEGMENT_PRIORS: Dict[str, Dict[str, Any]] = {
     name: {
         "template_id": cfg["templateId"],
-        "weekend_boost": float(cfg["weekendBoost"]),
+        # Peso das vendas por dia da semana, de domingo (0) a sábado (6), e fator do início do mês.
+        "weekday": [float(w) for w in cfg["weekday"]],
+        "month_start_dip": float(cfg["monthStartDip"]),
+        "month_start_dip_days": MONTH_START_DIP_DAYS,
         "card_share": float(cfg["cardShare"]),
         "gross_margin": float(cfg["grossMargin"]),
         "typical_net_margin": float(cfg["typicalNetMargin"]),
@@ -51,16 +65,19 @@ def resolve_cost_structure(
 ) -> Dict[str, float]:
     """
     Converte faturamento mensal + contas fixas informadas em bases diárias coerentes:
-    - vendas: a soma esperada de 30,4 dias é igual ao faturamento informado (a sazonalidade semanal
-      redistribui as vendas entre os dias, sem inflar o total do mês);
+    - vendas: a soma esperada de 30,4 dias é igual ao faturamento informado (o peso de cada dia da
+      semana e o início de mês mais fraco redistribuem as vendas, sem inflar o total do mês);
     - custo variável: (1 - margem bruta) das vendas;
     - despesas fixas não informadas: o segmento tem uma despesa fixa típica (margem bruta menos a
       sobra típica). O que o lojista cadastra como conta substitui essa estimativa e passa a cair
       na data de vencimento; só o que falta para o típico continua diluído por dia. Assim não há
       dupla contagem e cadastrar uma conta nunca muda o total de custos de forma abrupta.
     """
-    avg_season = (2.0 * prior["weekend_boost"] + MONDAY_FACTOR + 4.0) / 7.0
-    daily_sales = monthly_sales / DAYS_PER_MONTH / avg_season
+    weekday_avg = sum(prior["weekday"]) / len(prior["weekday"])
+    dip_avg = (
+        MONTH_START_DIP_DAYS * prior["month_start_dip"] + (DAYS_PER_MONTH - MONTH_START_DIP_DAYS)
+    ) / DAYS_PER_MONTH
+    daily_sales = monthly_sales / DAYS_PER_MONTH / weekday_avg / dip_avg
     variable_daily = monthly_sales * (1.0 - prior["gross_margin"]) / DAYS_PER_MONTH
     typical_overhead = monthly_sales * max(0.0, prior["gross_margin"] - prior["typical_net_margin"])
     unlisted_overhead = max(0.0, typical_overhead - max(0.0, total_monthly_bills))
@@ -104,11 +121,90 @@ def resolve_cold_start_stage(history_days: int, tenure: str) -> Dict[str, Any]:
     }
 
 
+def payable_slug(text: str) -> str:
+    """Mesmo identificador usado pelo frontend (`slug` em src/data/mockData.ts) para contas da agenda."""
+    return re.sub(r"[^a-zA-Z0-9]+", "-", unicodedata.normalize("NFD", text)).lower()
+
+
+def _parse_iso(raw: Any, fallback: date) -> date:
+    try:
+        return date.fromisoformat(str(raw)[:10])
+    except (TypeError, ValueError):
+        return fallback
+
+
+def bill_due_date(bill: Dict[str, Any], year: int, month: int) -> date:
+    """
+    Dia em que uma conta fixa efetivamente sai do caixa em um mês: o dia cadastrado (ou o 5º dia
+    útil, para contas com esse rótulo) deslocado para o próximo dia útil bancário.
+    """
+    label = str(bill.get("label") or "").lower()
+    if "5º dia" in label or "quinto dia" in label:
+        return nth_business_day(year, month, 5)
+    day_num = min(28, max(1, int(bill.get("day") or 10)))
+    return next_business_day(date(year, month, day_num))
+
+
+def bill_occurrences(bills: List[Dict[str, Any]], first: date, last: date) -> List[Dict[str, Any]]:
+    """Ocorrências das contas fixas com saída efetiva entre `first` e `last` (inclusive)."""
+    out: List[Dict[str, Any]] = []
+    cursor = (first - timedelta(days=10)).replace(day=1)
+    while cursor <= last:
+        for idx, b in enumerate(bills):
+            amt = float(b.get("amount") or 0.0)
+            if amt <= 0:
+                continue
+            due = bill_due_date(b, cursor.year, cursor.month)
+            if first <= due <= last:
+                label = str(b.get("label") or "Conta fixa")
+                out.append(
+                    {
+                        "id": f"custom-{payable_slug(label)}-{due.isoformat()}",
+                        "billId": str(b.get("id") or f"bill-{idx}"),
+                        "label": label,
+                        "amount": amt,
+                        "date": due,
+                    }
+                )
+        cursor = (cursor.replace(day=28) + timedelta(days=4)).replace(day=1)
+    return sorted(out, key=lambda o: o["date"])
+
+
+def entry_arrivals(entry: Dict[str, Any], template_id: str) -> List[Tuple[date, float]]:
+    """
+    Datas e valores em que um lançamento de fato entra ou sai do caixa — mesma regra de
+    `entryArrivals` no frontend: Pix/dinheiro no dia, débito em D+1, crédito à vista em D+30,
+    parcelado a cada 30 dias e delivery no prazo do plano, líquido da taxa do app.
+    """
+    amount = float(entry.get("amount") or 0.0)
+    when = _parse_iso(entry.get("date"), DEMO_REFERENCE_DATE)
+    if entry.get("kind", "in") == "out":
+        return [] if entry.get("future") else [(when, -amount)]
+    method = str(entry.get("method") or entry.get("payment") or "Pix")
+    if method == "Delivery (app)":
+        plan = DELIVERY_PLANS.get(template_id, DEFAULT_DELIVERY_PLAN)
+        net = math.floor(amount * (1.0 - float(plan["fee"])) * 100.0 + 0.5) / 100.0
+        return [(when + timedelta(days=int(plan["lagDays"])), net)]
+    if method.startswith("Crédito parcelado"):
+        n = max(2, int(entry.get("installments") or 2))
+        parcel = math.floor((amount / n) * 100.0) / 100.0
+        return [
+            (
+                when + timedelta(days=30 * (k + 1)),
+                round(amount - parcel * (n - 1), 2) if k == n - 1 else parcel,
+            )
+            for k in range(n)
+        ]
+    lag = 1 if method == "Débito" else (30 if method == "Crédito à vista" else 0)
+    return [(when + timedelta(days=lag), amount)]
+
+
 def generate_mvp_forecast(
     company_state: Dict[str, Any],
     base_date: Optional[date] = None,
     rag_stats: Optional[Dict[str, Any]] = None,
     llm_transport: Optional[HttpTransport] = None,
+    apply_ledger: bool = True,
 ) -> Dict[str, Any]:
     """
     Executa a projeção de 60 dias aplicando:
@@ -117,7 +213,7 @@ def generate_mvp_forecast(
     - Conciliação de lançamentos manuais/importados, estágios de Cold-Start e diagnóstico;
     - Orquestrador Híbrido de Sugestões (Gemini/OpenAI Zero-PII + RAG setorial + fallback determinístico).
     """
-    start_dt = base_date or date(2026, 9, 15)
+    start_dt = base_date or DEMO_REFERENCE_DATE
     segment = company_state.get("segment") or "Bar e restaurante"
     prior = SEGMENT_PRIORS.get(segment, SEGMENT_PRIORS["Bar e restaurante"])
 
@@ -127,9 +223,15 @@ def generate_mvp_forecast(
     free_receivables_factor = 1.0 - (encumbered_pct / 100.0) * prior["card_share"]
 
     bills: List[Dict[str, Any]] = company_state.get("bills") or []
-    entries: List[Dict[str, Any]] = company_state.get("entries") or []
-    paid_records: List[Dict[str, Any]] = company_state.get("paid") or []
-    paid_ids = {p.get("payableId") for p in paid_records}
+    # `apply_ledger=False` devolve a curva-base (sem lançamentos, baixas nem contas vencidas): é o
+    # que o app pede, porque ele aplica o próprio caixa por cima com as mesmas regras.
+    entries: List[Dict[str, Any]] = (company_state.get("entries") or []) if apply_ledger else []
+    paid_records: List[Dict[str, Any]] = (company_state.get("paid") or []) if apply_ledger else []
+    paid_by_id: Dict[str, date] = {
+        str(p.get("payableId")): _parse_iso(p.get("paidDate"), start_dt) for p in paid_records
+    }
+    # O saldo informado vale para `balanceDate`: o que aconteceu antes já está nele.
+    balance_date = min(start_dt, _parse_iso(company_state.get("balanceDate"), start_dt))
 
     coverage_mode = "full_cash" if len(bills) > 0 else "sales_only"
     cold_start = resolve_cold_start_stage(
@@ -145,41 +247,50 @@ def generate_mvp_forecast(
     daily_cost_base = costs["dailyCost"]
     sigma_base = monthly_sales * prior["sigma_ratio"] * cold_start["dispersionMultiplier"]
 
-    # Pré-calcula deslocamento de boletos recorrentes para dias úteis FEBRABAN em cada mês da janela
-    scheduled_by_date: Dict[str, List[Dict[str, Any]]] = {}
-    months_in_horizon = {(start_dt + timedelta(days=i)).replace(day=1) for i in range(65)}
-    for m_start in months_in_horizon:
-        y, m = m_start.year, m_start.month
-        fifth_bday = nth_business_day(y, m, 5)
-        for idx, b in enumerate(bills):
-            b_id = str(b.get("id") or f"bill-{idx}")
-            if b_id in paid_ids:
-                continue
-            amt = float(b.get("amount") or 0.0)
-            if amt <= 0:
-                continue
-            label = str(b.get("label") or "Conta fixa")
-            if "5º dia" in label.lower() or "quinto dia" in label.lower():
-                raw_due = fifth_bday
-            else:
-                day_num = min(28, max(1, int(b.get("day") or 10)))
-                raw_due = date(y, m, day_num)
-            effective_due = next_business_day(raw_due)
-            iso_due = effective_due.isoformat()
-            scheduled_by_date.setdefault(iso_due, []).append(
-                {
-                    "id": b_id,
-                    "label": label,
-                    "amount": amt,
-                    "originalDate": raw_due.isoformat(),
-                    "shiftedByHolidayOrWeekend": effective_due != raw_due,
-                }
-            )
-
-    # Mapeia lançamentos manuais/importados evitando dupla contagem de liquidação de maquininha
-    manual_by_date: Dict[str, float] = {}
-    immediate_delta = 0.0
+    horizon_end = start_dt + timedelta(days=FORECAST_DAYS - 1)
     start_iso = start_dt.isoformat()
+    scheduled_by_date: Dict[str, List[Dict[str, Any]]] = {}
+    manual_by_date: Dict[str, float] = {}
+    realized_delta = 0.0  # já entrou ou saiu de fato: altera o saldo de hoje
+    assumed_today = 0.0  # ainda não aconteceu, mas a previsão considera que sai hoje
+
+    def add_event(when: date, amount: float, actual: bool) -> None:
+        nonlocal realized_delta, assumed_today
+        if when <= start_dt:
+            if actual:
+                realized_delta += amount
+            else:
+                assumed_today += amount
+        elif when <= horizon_end:
+            iso = when.isoformat()
+            manual_by_date[iso] = manual_by_date.get(iso, 0.0) + amount
+
+    # Contas fixas: as futuras saem no vencimento efetivo; as vencidas desde a data do saldo e
+    # ainda não baixadas saem "hoje" (mesma convenção do Caixa do app). Uma baixa registrada
+    # troca a saída prevista pela saída real na data do pagamento.
+    overdue_from = max(balance_date, start_dt - timedelta(days=OVERDUE_LOOKBACK_DAYS))
+    first_occurrence = overdue_from if (apply_ledger and balance_date < start_dt) else start_dt
+    overdue_bills: List[Dict[str, Any]] = []
+    for occ in bill_occurrences(bills, first_occurrence, horizon_end):
+        paid_on = paid_by_id.get(occ["id"])
+        if paid_on is not None:
+            if paid_on >= balance_date:
+                add_event(paid_on, -occ["amount"], actual=True)
+            continue
+        item = {
+            "id": occ["id"],
+            "label": occ["label"],
+            "amount": occ["amount"],
+            "originalDate": occ["date"].isoformat(),
+            "overdue": occ["date"] < start_dt,
+        }
+        if occ["date"] < start_dt:
+            overdue_bills.append(item)
+            add_event(start_dt, -occ["amount"], actual=False)
+        else:
+            scheduled_by_date.setdefault(occ["date"].isoformat(), []).append(item)
+
+    # Lançamentos manuais/importados, com o prazo de cada forma de pagamento.
     for e in entries:
         if e.get("reconciledAcquirer"):
             # Liquidação de maquininha no extrato OFX já compõe o saldo bancário atual; não duplica previsão
@@ -187,20 +298,17 @@ def generate_mvp_forecast(
         amt = float(e.get("amount") or 0.0)
         if amt <= 0:
             continue
-        kind = e.get("kind", "in")
-        sign = 1.0 if kind == "in" else -1.0
-        target_date_str = str(e.get("dueDate") or e.get("date") or start_iso)
-        try:
-            y, m, d = [int(x) for x in target_date_str[:10].split("-")]
-            eff_dt = next_business_day(date(y, m, d))
-            eff_iso = eff_dt.isoformat()
-        except Exception:
-            eff_iso = start_iso
-
-        if eff_iso <= start_iso and not e.get("future"):
-            immediate_delta += sign * amt
-        else:
-            manual_by_date[eff_iso] = manual_by_date.get(eff_iso, 0.0) + sign * amt
+        if e.get("kind", "in") == "out" and e.get("future") and e.get("dueDate"):
+            # Conta a pagar cadastrada à mão: sai no vencimento (ou hoje, se já venceu) até ser baixada.
+            paid_on = paid_by_id.get(str(e.get("id")))
+            if paid_on is None:
+                add_event(max(_parse_iso(e.get("dueDate"), start_dt), start_dt), -amt, actual=False)
+            elif paid_on >= balance_date:
+                add_event(paid_on, -amt, actual=True)
+            continue
+        for when, value in entry_arrivals(e, prior["template_id"]):
+            if when >= balance_date:
+                add_event(when, value, actual=True)
 
     sim_bundle = fit_and_simulate_forecast(
         company_state=company_state,
@@ -210,7 +318,7 @@ def generate_mvp_forecast(
         daily_cost_base=daily_cost_base,
         sigma_base=sigma_base,
         cold_start=cold_start,
-        initial_balance_effective=initial_balance + immediate_delta,
+        initial_balance_effective=initial_balance + realized_delta + assumed_today,
         scheduled_by_date=scheduled_by_date,
         manual_by_date=manual_by_date,
         n_paths=2000,
@@ -276,7 +384,7 @@ def generate_mvp_forecast(
         "model": sim_bundle["model"],
         "monteCarlo": sim_bundle["monteCarlo"],
         "summary": {
-            "currentBalance": points[0]["central"],
+            "currentBalance": round(initial_balance + realized_delta, 2),
             "minBalance": min_pt["central"],
             "minDate": min_pt["date"],
             "endBalance60d": end_pt["central"],

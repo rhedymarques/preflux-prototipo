@@ -347,19 +347,24 @@ export function PrefluxHome({
         {business.forecastSource && (
           <p className="mt-3 rounded-xl border border-ok/25 bg-ok-soft px-3 py-2 text-xs leading-relaxed text-ink">
             <strong className="text-ok">Curva calculada pelo motor do servidor.</strong>{" "}
-            {business.forecastSource.modelName} · erro médio (MAE) de{" "}
-            {formatBRL(business.forecastSource.mae)} contra {formatBRL(business.forecastSource.baselineMae)}{" "}
-            da média móvel de 28 dias
-            {business.forecastSource.improvementPct > 0
-              ? ` (−${business.forecastSource.improvementPct.toLocaleString("pt-BR")}%)`
-              : ""}{" "}
-            · faixa de 95% por{" "}
-            {business.forecastSource.monteCarloPaths.toLocaleString("pt-BR")} trajetórias de Monte
-            Carlo ·{" "}
-            {business.forecastSource.historySource === "observed_statement"
-              ? "treinado no extrato importado"
-              : "sem extrato suficiente: usa o padrão calibrado do segmento"}
-            .
+            {business.forecastSource.observedDays > 0 ? (
+              <>
+                {business.forecastSource.modelName}, treinado em{" "}
+                {business.forecastSource.observedDays} dias do seu extrato, responde por{" "}
+                {Math.round(business.forecastSource.mlWeight * 100)}% da linha central (o peso
+                cresce até 90 dias de extrato). Erro médio (MAE) de{" "}
+                {formatBRL(business.forecastSource.mae)} contra{" "}
+                {formatBRL(business.forecastSource.baselineMae)} da média móvel de 28 dias.
+              </>
+            ) : (
+              <>
+                Ainda sem extrato importado: a linha central segue as premissas do seu segmento, e
+                é a mesma que o app calcula sozinho. Importe um extrato (.OFX ou .CSV) para o
+                modelo {business.forecastSource.modelName} passar a pesar na previsão.
+              </>
+            )}{" "}
+            Faixa de 95% por {business.forecastSource.monteCarloPaths.toLocaleString("pt-BR")}{" "}
+            trajetórias de Monte Carlo.
           </p>
         )}
         {userChanges > 0 && (

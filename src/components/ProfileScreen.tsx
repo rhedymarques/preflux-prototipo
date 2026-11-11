@@ -121,6 +121,10 @@ export function ProfileScreen({
     const currentBills = customProfile?.bills ?? [];
     const merged = res.bills.length > 0 ? res.bills : currentBills;
     const nextProfile: CustomProfile = {
+      ...customProfile,
+      dailyHistory: res.dailyHistory,
+      importedTransactions: res.transactions,
+      historyDays: Math.max(14, res.historyDaysObserved),
       name: business.name,
       segment: initialSeg,
       tenure:
@@ -163,6 +167,10 @@ export function ProfileScreen({
       const currentBills = customProfile?.bills ?? [];
       const merged = [...currentBills, ...res.bills].slice(0, 10);
       const nextProfile: CustomProfile = {
+        ...customProfile,
+        dailyHistory: res.dailyHistory,
+        importedTransactions: res.transactions,
+        historyDays: Math.max(14, res.dailyHistory.length),
         name: business.name,
         segment: initialSeg,
         tenure: customProfile?.tenure ?? (business.lowHistory ? "Menos de 6 meses" : "De 6 meses a 2 anos"),
@@ -200,6 +208,8 @@ export function ProfileScreen({
     const parsedSales = parseBRL(editSales);
     const parsedEnc = Math.min(90, Math.max(0, Number(editEncumbered) || 0));
     const nextProfile: CustomProfile = {
+      // Mantém o que não está no formulário (regime, data do saldo, histórico importado…).
+      ...customProfile,
       name: editName.trim() || business.name,
       segment: editSegment,
       tenure:

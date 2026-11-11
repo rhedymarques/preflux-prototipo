@@ -7,8 +7,11 @@ import priorsFile from "../../shared/segment_priors.json";
  */
 export interface SegmentPrior {
   templateId: string;
-  weekendBoost: number;
   cardShare: number;
+  /** Peso relativo das vendas por dia da semana, de domingo (0) a sábado (6). */
+  weekday: number[];
+  /** Fator das vendas nos primeiros dias do mês (início de mês mais fraco). */
+  monthStartDip: number;
   /** Margem bruta: 1 − custo variável / vendas. */
   grossMargin: number;
   /** Sobra típica do segmento depois de todas as despesas. */
@@ -18,10 +21,32 @@ export interface SegmentPrior {
 }
 
 export const DAYS_PER_MONTH: number = priorsFile.daysPerMonth;
+export const MONTH_START_DIP_DAYS: number = priorsFile.monthStartDipDays;
+/** Até quantos dias para trás uma conta vencida e não baixada continua contando (igual ao backend). */
+export const OVERDUE_LOOKBACK_DAYS: number = priorsFile.overdueLookbackDays;
+
+/** Plano de repasse do app de delivery por negócio-modelo (mesma tabela usada pelo backend). */
+export const sharedDeliveryPlans = priorsFile.deliveryPlans as Record<
+  string,
+  { lagDays: number; fee: number }
+>;
+export const defaultDeliveryPlan = priorsFile.defaultDeliveryPlan as { lagDays: number; fee: number };
 const segments = priorsFile.segments as Record<string, SegmentPrior>;
 
 export function segmentPrior(segment: string): SegmentPrior {
   return segments[segment] ?? segments[priorsFile.defaultSegment];
+}
+
+/**
+ * Vendas diárias de base: com o peso de cada dia da semana e o início de mês mais fraco aplicados,
+ * um mês de vendas previstas soma o faturamento informado (mesma normalização do backend).
+ */
+export function baseDailySales(monthlySales: number, prior: SegmentPrior): number {
+  const weekdayAvg = prior.weekday.reduce((sum, w) => sum + w, 0) / prior.weekday.length;
+  const dipAvg =
+    (MONTH_START_DIP_DAYS * prior.monthStartDip + (DAYS_PER_MONTH - MONTH_START_DIP_DAYS)) /
+    DAYS_PER_MONTH;
+  return monthlySales / DAYS_PER_MONTH / weekdayAvg / dipAvg;
 }
 
 export interface CostStructure {

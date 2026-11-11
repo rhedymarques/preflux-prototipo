@@ -6,7 +6,8 @@ ou feriados nacionais para o próximo dia útil bancário, e calcula o 5º dia �
 
 from __future__ import annotations
 
-from datetime import date, timedelta
+import os
+from datetime import date, datetime, timedelta, timezone
 from typing import Dict, List, TypedDict
 
 
@@ -23,34 +24,70 @@ FIXED_HOLIDAYS = {
     (12, 25),  # Natal
 }
 
-# Feriados bancários móveis FEBRABAN (Carnaval seg/ter, Sexta-Feira Santa e Corpus Christi)
-MOVABLE_HOLIDAYS_BY_YEAR = {
-    2025: {
-        date(2025, 3, 3),
-        date(2025, 3, 4),
-        date(2025, 4, 18),
-        date(2025, 6, 19),
-    },
-    2026: {
-        date(2026, 2, 16),
-        date(2026, 2, 17),
-        date(2026, 4, 3),
-        date(2026, 6, 4),
-    },
-    2027: {
-        date(2027, 2, 8),
-        date(2027, 2, 9),
-        date(2027, 3, 26),
-        date(2027, 5, 27),
-    },
-}
+def easter_sunday(year: int) -> date:
+    """Domingo de Páscoa pelo algoritmo gregoriano anônimo (Meeus/Jones/Butcher)."""
+    a = year % 19
+    b, c = divmod(year, 100)
+    d, e = divmod(b, 4)
+    f = (b + 8) // 25
+    g = (b - f + 1) // 3
+    h = (19 * a + b - d - g + 15) % 30
+    i, k = divmod(c, 4)
+    l = (32 + 2 * e + 2 * i - h - k) % 7
+    m = (a + 11 * h + 22 * l) // 451
+    month, day = divmod(h + l - 7 * m + 114, 31)
+    return date(year, month, day + 1)
+
+
+_MOVABLE_CACHE: Dict[int, frozenset] = {}
+
+
+def movable_holidays(year: int) -> frozenset:
+    """
+    Feriados bancários móveis FEBRABAN de um ano, derivados da Páscoa: segunda e terça de
+    Carnaval (48 e 47 dias antes), Sexta-Feira Santa (2 dias antes) e Corpus Christi (60 dias depois).
+    Calculados para qualquer ano, em vez de uma tabela com validade.
+    """
+    cached = _MOVABLE_CACHE.get(year)
+    if cached is None:
+        easter = easter_sunday(year)
+        cached = frozenset(
+            {
+                easter - timedelta(days=48),
+                easter - timedelta(days=47),
+                easter - timedelta(days=2),
+                easter + timedelta(days=60),
+            }
+        )
+        _MOVABLE_CACHE[year] = cached
+    return cached
+
+
+def current_reference_date() -> date:
+    """
+    Data que o servidor trata como "hoje": o dia corrente no fuso de Brasília. A variável de
+    ambiente PREFLUX_REFERENCE_DATE (YYYY-MM-DD) fixa a data, para demonstrações e testes reprodutíveis.
+    """
+    raw = os.environ.get("PREFLUX_REFERENCE_DATE", "").strip()
+    if raw:
+        try:
+            return date.fromisoformat(raw[:10])
+        except ValueError:
+            pass
+    try:
+        from zoneinfo import ZoneInfo
+
+        return datetime.now(ZoneInfo("America/Sao_Paulo")).date()
+    except Exception:
+        # Sem base de fusos instalada: Brasília é UTC-3 o ano todo (sem horário de verão desde 2019).
+        return (datetime.now(timezone.utc) - timedelta(hours=3)).date()
 
 
 def is_holiday(d: date) -> bool:
     """Retorna True se a data for feriado nacional fixo ou móvel FEBRABAN."""
     if (d.month, d.day) in FIXED_HOLIDAYS:
         return True
-    return d in MOVABLE_HOLIDAYS_BY_YEAR.get(d.year, set())
+    return d in movable_holidays(d.year)
 
 
 def is_business_day(d: date) -> bool:

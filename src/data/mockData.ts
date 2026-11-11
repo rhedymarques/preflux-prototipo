@@ -1,4 +1,9 @@
-import { isBusinessDayISO, nextBusinessDayISO } from "../lib/brazilCalendar";
+import {
+  fifthBusinessDayOfMonth,
+  isBusinessDayISO,
+  nextBusinessDayISO,
+} from "../lib/brazilCalendar";
+import { OVERDUE_LOOKBACK_DAYS, sharedDeliveryPlans } from "../lib/segmentPriors";
 // Dados sintéticos do protótipo Preflux. Nenhum valor representa um negócio real.
 
 export type BaseBusinessId = "bar" | "loja" | "mercado" | "cafe";
@@ -72,6 +77,10 @@ export interface ForecastSource {
   improvementPct: number;
   historySource: string;
   monteCarloPaths: number;
+  /** Dias de extrato real usados no treino (0 = só as premissas do segmento). */
+  observedDays: number;
+  /** Peso do modelo na curva central, de 0 a 1; cresce com os dias de extrato real. */
+  mlWeight: number;
 }
 
 export interface Business {
@@ -203,6 +212,8 @@ export interface SeriesParams {
   /**
    * Calendário bancário (negócio personalizado): boletos que vencem em fim de semana ou feriado
    * saem no próximo dia útil, e a parte das vendas no cartão só é liquidada em dia útil.
+   * Hoje (primeiro ponto) parte do saldo conhecido: só as contas que vencem hoje são descontadas
+   * e o fluxo operacional previsto começa amanhã — a mesma convenção do motor do servidor.
    * Os negócios de demonstração não usam (curvas calibradas à mão).
    */
   bankingCalendar?: { cardShare: number };
@@ -237,7 +248,7 @@ export function generateSeries(p: SeriesParams, today: string = START_DATE): For
   const shiftedBills = new Map<string, number>();
   if (banking) {
     const end = isoAddDays(today, FORECAST_DAYS - 1);
-    scheduledOccurrences(p.scheduled, isoAddDays(today, -6), end, true).forEach((o) =>
+    scheduledOccurrences(p.scheduled, today, end, true).forEach((o) =>
       shiftedBills.set(o.date, (shiftedBills.get(o.date) ?? 0) + o.amount),
     );
   }
@@ -250,7 +261,11 @@ export function generateSeries(p: SeriesParams, today: string = START_DATE): For
     const dip = dom <= 12 ? p.monthStartDip : 1;
     const grossSales = p.dailySales * p.weekday[wd] * dip;
     let sales = grossSales;
-    if (banking) {
+    let dailyCost = p.dailyCost;
+    if (banking && i === 0) {
+      sales = 0;
+      dailyCost = 0;
+    } else if (banking) {
       const card = grossSales * banking.cardShare;
       if (isBusinessDayISO(iso)) {
         sales = grossSales + pendingCard;
@@ -269,7 +284,7 @@ export function generateSeries(p: SeriesParams, today: string = START_DATE): For
           )
           .reduce((acc, s) => acc + s.amount, 0);
     const jitter = (rand() - 0.5) * 2 * p.noise;
-    balance += sales - p.dailyCost + scheduled + jitter;
+    balance += sales - dailyCost + scheduled + jitter;
     const spread = 1.96 * p.sigma * Math.sqrt(i + 1);
     points.push({
       date: iso,
@@ -849,10 +864,9 @@ businesses.forEach((b) => {
 });
 
 /** Plano de repasse do app de delivery: semanal (D+7) ou mensal (D+30), com taxa descontada. */
-export const deliveryPlans: Partial<Record<BaseBusinessId, { lagDays: 7 | 30; fee: number }>> = {
-  bar: { lagDays: 30, fee: 0.23 },
-  cafe: { lagDays: 7, fee: 0.18 },
-};
+export const deliveryPlans = sharedDeliveryPlans as Partial<
+  Record<BaseBusinessId, { lagDays: number; fee: number }>
+>;
 
 export interface PendingBill {
   label: string;
@@ -916,11 +930,27 @@ function makeDailySales(
 /** Quantos dias para trás a agenda de contas é listada no Caixa. */
 export const PAYABLES_HISTORY_DAYS = 14;
 
+const pad2 = (n: number) => String(n).padStart(2, "0");
+
+/**
+ * Dia em que uma conta fixa efetivamente sai do caixa em um mês: o dia cadastrado (ou o 5º dia
+ * útil, para contas com esse rótulo) deslocado para o próximo dia útil bancário. Mesma regra de
+ * `bill_due_date` no backend.
+ */
+export function effectiveDueDate(s: Scheduled, year: number, month: number): string {
+  const label = s.label.toLowerCase();
+  const day =
+    label.includes("5º dia") || label.includes("quinto dia")
+      ? fifthBusinessDayOfMonth(year, month)
+      : s.dayOfMonth;
+  return nextBusinessDayISO(`${year}-${pad2(month)}-${pad2(day)}`);
+}
+
 /**
  * Ocorrências da agenda de contas entre duas datas (inclusive).
- * Com `shiftToBusinessDay`, a data devolvida é o dia útil bancário em que a conta efetivamente sai
- * (vencimentos em fim de semana ou feriado vão para o próximo dia útil); ocorrências deslocadas
- * para depois de `to` ficam de fora.
+ * Com `shiftToBusinessDay`, vale a data em que a conta efetivamente sai (`effectiveDueDate`):
+ * entram as ocorrências cuja saída efetiva cai entre `from` e `to`, mesmo que o vencimento
+ * nominal seja um pouco antes.
  */
 export function scheduledOccurrences(
   scheduled: Scheduled[],
@@ -929,6 +959,24 @@ export function scheduledOccurrences(
   shiftToBusinessDay = false,
 ) {
   const out: { label: string; date: string; amount: number }[] = [];
+  if (shiftToBusinessDay) {
+    const first = addDays(from, -10);
+    let year = first.getUTCFullYear();
+    let month = first.getUTCMonth() + 1;
+    while (`${year}-${pad2(month)}-01` <= to) {
+      for (const s of scheduled) {
+        if (s.month !== undefined && s.month !== month) continue;
+        const date = effectiveDueDate(s, year, month);
+        if (date >= from && date <= to) out.push({ label: s.label, date, amount: s.amount });
+      }
+      month += 1;
+      if (month > 12) {
+        month = 1;
+        year += 1;
+      }
+    }
+    return out.sort((a, b) => a.date.localeCompare(b.date));
+  }
   for (let i = 0; ; i++) {
     const d = addDays(from, i);
     const iso = d.toISOString().slice(0, 10);
@@ -937,13 +985,22 @@ export function scheduledOccurrences(
       if (
         s.dayOfMonth === d.getUTCDate() &&
         (s.month === undefined || s.month === d.getUTCMonth() + 1)
-      ) {
-        const date = shiftToBusinessDay ? nextBusinessDayISO(iso) : iso;
-        if (date <= to) out.push({ label: s.label, date, amount: s.amount });
-      }
+      )
+        out.push({ label: s.label, date: iso, amount: s.amount });
     });
   }
   return out.sort((a, b) => a.date.localeCompare(b.date));
+}
+
+/**
+ * Início da janela em que uma conta vencida e não baixada ainda conta como atrasada: a data do
+ * saldo informado, limitada a `OVERDUE_LOOKBACK_DAYS` para trás. Sem saldo anterior a hoje,
+ * não há atrasadas (devolve `today`).
+ */
+export function overdueWindowStart(balanceDate: string | undefined, today: string): string {
+  if (!balanceDate || balanceDate >= today) return today;
+  const limit = isoAddDays(today, -OVERDUE_LOOKBACK_DAYS);
+  return balanceDate > limit ? balanceDate : limit;
 }
 
 const slug = (text: string) =>
@@ -974,7 +1031,9 @@ export function makeOperationalData(input: {
 }): OperationalData {
   const { id, templateId, params, forecast } = input;
   const today = input.today ?? START_DATE;
-  const historyStart = isoAddDays(today, -PAYABLES_HISTORY_DAYS);
+  const overdueFrom = overdueWindowStart(input.balanceDate, today);
+  const recentStart = isoAddDays(today, -PAYABLES_HISTORY_DAYS);
+  const historyStart = overdueFrom < recentStart ? overdueFrom : recentStart;
   const end = isoAddDays(today, FORECAST_DAYS - 1);
   const occurrences = scheduledOccurrences(
     params.scheduled,
@@ -1004,16 +1063,13 @@ export function makeOperationalData(input: {
         amount: -o.amount,
         status:
           o.date < today
-            ? input.balanceDate && o.date >= input.balanceDate
+            ? o.date >= overdueFrom
               ? "overdue"
               : "paid"
             : o.date === today
               ? "today"
               : "upcoming",
-        paidDate:
-          o.date < today && !(input.balanceDate && o.date >= input.balanceDate)
-            ? o.date
-            : undefined,
+        paidDate: o.date < today && o.date < overdueFrom ? o.date : undefined,
       })),
     {
       id: `${id}-internet`,

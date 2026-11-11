@@ -19,6 +19,9 @@ import numpy as np
 
 from .calendar_br import is_business_day
 
+# Com menos dias de extrato real que isto, o modelo pesa proporcionalmente menos na curva central.
+FULL_ML_WEIGHT_OBSERVED_DAYS = 90
+
 try:
     from sklearn.ensemble import RandomForestRegressor as _SklearnRF  # type: ignore
 
@@ -103,10 +106,11 @@ def _simulate_expected_daily_operating_flow(
     em dia útil FEBRABAN menos custo operacional diário), retornando (net_flow, novo_pending_card).
     """
     bday = is_business_day(target_date)
-    wd = target_date.weekday()
-    season = prior["weekend_boost"] if wd in (4, 5) else (0.78 if wd == 0 else 1.0)
-    wave = math.sin(day_offset * 0.45) * (daily_sales_base * 0.08)
-    gross_sales = max(0.0, daily_sales_base * season + wave)
+    # Mesma sazonalidade da série local do frontend: peso do dia da semana (domingo = 0) e
+    # início de mês mais fraco. `day_offset` é mantido na assinatura por compatibilidade.
+    weekday_factor = prior["weekday"][(target_date.weekday() + 1) % 7]
+    dip = prior["month_start_dip"] if target_date.day <= prior["month_start_dip_days"] else 1.0
+    gross_sales = max(0.0, daily_sales_base * weekday_factor * dip)
 
     pix_cash_part = gross_sales * (1.0 - prior["card_share"])
     card_part = gross_sales * prior["card_share"]
@@ -128,11 +132,12 @@ def build_operating_history_series(
     daily_sales_base: float,
     daily_cost_base: float,
     n_days: int = 120,
-) -> Tuple[List[date], np.ndarray, str]:
+) -> Tuple[List[date], np.ndarray, str, int]:
     """
     Constrói uma série diária contínua de `n_days` imediatamente anteriores a `start_dt`.
     Se a empresa possui histórico diário importado (`dailyHistory`), sobrepõe os dias reais observados
     e classifica a fonte como `observed_statement` (>= 28 dias observados) ou `segment_prior_calibrated`.
+    Devolve também quantos dias da janela vieram de extrato real.
     """
     seed = _deterministic_seed(company_state)
     rng = np.random.default_rng(seed)
@@ -163,6 +168,7 @@ def build_operating_history_series(
     noise_scale = max(40.0, daily_sales_base * 0.12)
     prior_idx: List[int] = []
     prior_noise: List[float] = []
+    observed_in_window = 0
 
     for idx in range(n_days):
         curr = start_dt - timedelta(days=n_days - idx)
@@ -177,6 +183,7 @@ def build_operating_history_series(
         )
         if iso in observed_by_iso:
             val = observed_by_iso[iso]
+            observed_in_window += 1
         elif obs_global_mean is not None and len(obs_all) >= 14:
             wd_vals = observed_by_wd.get(curr.weekday()) or obs_all
             wd_mean = sum(wd_vals) / len(wd_vals)
@@ -202,7 +209,7 @@ def build_operating_history_series(
             values[k] -= noise_mean
 
     source_kind = "observed_statement" if len(observed_by_iso) >= 28 else "segment_prior_calibrated"
-    return dates, np.array(values, dtype=float), source_kind
+    return dates, np.array(values, dtype=float), source_kind, observed_in_window
 
 
 def _extract_feature_vector(
@@ -273,7 +280,7 @@ def fit_and_simulate_forecast(
     Treina o modelo preditivo em validação Walk-Forward, projeta 60 dias combinando a predição
     autoregressiva com os compromissos determinísticos FEBRABAN e executa 2.000 simulações de Monte Carlo.
     """
-    hist_dates, hist_values, history_source = build_operating_history_series(
+    hist_dates, hist_values, history_source, observed_days = build_operating_history_series(
         company_state=company_state,
         start_dt=start_dt,
         prior=prior,
@@ -336,11 +343,15 @@ def fit_and_simulate_forecast(
     model_full.fit(X_all, y_all)
 
     stage_code = str(cold_start.get("stage") or "stage_0_cold_start")
-    ml_weight = (
+    stage_weight = (
         0.25
         if stage_code == "stage_0_cold_start"
         else (0.60 if stage_code == "stage_1_warmup" else 0.80)
     )
+    # O modelo só ganha autoridade sobre a curva central na proporção do extrato real disponível.
+    # Sem extrato, o "histórico" é gerado pelas próprias premissas do segmento: o modelo não traz
+    # informação nova e a curva segue o fluxo estrutural (o mesmo que o frontend calcula sozinho).
+    ml_weight = stage_weight * min(1.0, observed_days / float(FULL_ML_WEIGHT_OBSERVED_DAYS))
 
     rolling_buffer = hist_values.tolist()
     balance = initial_balance_effective
@@ -356,7 +367,12 @@ def fit_and_simulate_forecast(
         dates_60.append(iso)
         bday_60.append(bday)
 
-        if i > 0:
+        # Hoje (i == 0) parte do saldo conhecido: só entram contas que vencem hoje e lançamentos
+        # futuros datados de hoje. O fluxo operacional previsto começa amanhã.
+        if i == 0:
+            outflow_bills = sum(item["amount"] for item in scheduled_by_date.get(iso, []))
+            balance += manual_by_date.get(iso, 0.0) - outflow_bills
+        else:
             structural_op_flow, pending_weekend_card = _simulate_expected_daily_operating_flow(
                 target_date=curr,
                 day_offset=i,
@@ -461,6 +477,8 @@ def fit_and_simulate_forecast(
             "baselineMae": round(baseline_mae, 2),
             "improvementPct": mae_improvement_pct,
             "historySource": history_source,
+            "observedDays": observed_days,
+            "mlWeight": round(ml_weight, 3),
         },
         "monteCarlo": {
             "paths": n_paths,

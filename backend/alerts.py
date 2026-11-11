@@ -21,6 +21,7 @@ import urllib.request
 from datetime import date
 from typing import Any, Callable, Dict, List, Optional
 
+from .calendar_br import current_reference_date
 from .db import (
     get_company_state,
     get_connection,
@@ -71,7 +72,7 @@ def run_morning_whatsapp_digest(
     Executa a varredura matinal de alertas de caixa para os próximos 15 dias,
     com deduplicação diária na tabela `alert_log`.
     """
-    ref_date = base_date or date(2026, 9, 15)
+    ref_date = base_date or current_reference_date()
     alert_date_iso = ref_date.isoformat()
     companies = list_all_companies_for_jobs(db_path=db_path)
 

@@ -26,6 +26,7 @@ CREATE TABLE IF NOT EXISTS public.companies (
     tax_regime TEXT NOT NULL DEFAULT 'Simples Nacional',
     tenure TEXT NOT NULL DEFAULT 'Mais de 2 anos',
     initial_balance NUMERIC(14, 2) NOT NULL DEFAULT 0,
+    balance_date DATE, -- data em que initial_balance foi informado; lançamentos anteriores já estão nele
     monthly_sales NUMERIC(14, 2) NOT NULL DEFAULT 50000,
     source TEXT NOT NULL DEFAULT 'connect',
     coverage_mode TEXT NOT NULL DEFAULT 'full_cash', -- 'sales_only' | 'full_cash'

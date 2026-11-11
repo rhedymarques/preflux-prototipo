@@ -21,13 +21,14 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
 from .alerts import measure_d15_action_outcomes, run_morning_whatsapp_digest
-from .calendar_br import build_regime_bills
+from .calendar_br import build_regime_bills, current_reference_date
 from .db import (
     create_otp_code,
     get_company_state,
     get_connection,
     get_session_context,
     init_db,
+    replace_company_ledger,
     segment_outcome_stats,
     upsert_company_profile,
     upsert_history_daily,
@@ -79,6 +80,14 @@ class BillInput(BaseModel):
     category: Optional[str] = "Fixo"
 
 
+class DailyHistoryInput(BaseModel):
+    """Total de um dia do extrato importado no app (as linhas do extrato não são enviadas)."""
+
+    date: str
+    inflow: float = 0.0
+    outflow: float = 0.0
+
+
 class CompanyProfileUpdate(BaseModel):
     name: Optional[str] = None
     cnpj: Optional[str] = None
@@ -90,6 +99,8 @@ class CompanyProfileUpdate(BaseModel):
     source: Optional[str] = None
     encumberedReceivablesPct: Optional[float] = None
     historyDays: Optional[int] = None
+    balanceDate: Optional[str] = None
+    dailyHistory: Optional[List["DailyHistoryInput"]] = Field(default=None, max_length=400)
     bills: Optional[List[BillInput]] = None
 
 
@@ -106,7 +117,7 @@ class LedgerEntryCreate(BaseModel):
     method: str
     description: str
     category: str = "Geral"
-    date: str = "2026-09-15"
+    date: Optional[str] = None  # ausente = data corrente do servidor
     future: bool = False
     dueDate: Optional[str] = None
     installments: int = 1
@@ -114,7 +125,14 @@ class LedgerEntryCreate(BaseModel):
 
 class PaidRecordCreate(BaseModel):
     payableId: str
-    paidDate: str = "2026-09-15"
+    paidDate: Optional[str] = None  # ausente = data corrente do servidor
+
+
+class LedgerSyncRequest(BaseModel):
+    """Conjunto completo de lançamentos manuais e baixas do app (substitui o que está no servidor)."""
+
+    entries: List[LedgerEntryCreate] = Field(default_factory=list, max_length=5000)
+    paid: List[PaidRecordCreate] = Field(default_factory=list, max_length=5000)
 
 
 class OutcomeCreate(BaseModel):
@@ -149,8 +167,8 @@ def _verify_cron_secret(x_cron_secret: Optional[str]) -> None:
 
 def _parse_base_date(raw: Optional[str]) -> Optional[date]:
     """
-    Data que o cliente trata como "hoje" (YYYY-MM-DD). Só é aceita dentro da janela coberta pelo
-    calendário bancário (2025–2027); qualquer outro valor cai na data de referência padrão.
+    Data que o cliente trata como "hoje" (YYYY-MM-DD). Valores ilegíveis ou absurdos são
+    ignorados e a projeção usa a data corrente do servidor.
     """
     if not raw:
         return None
@@ -158,12 +176,20 @@ def _parse_base_date(raw: Optional[str]) -> Optional[date]:
         parsed = date.fromisoformat(str(raw)[:10])
     except ValueError:
         return None
-    return parsed if date(2025, 1, 1) <= parsed <= date(2027, 10, 31) else None
+    return parsed if date(2000, 1, 1) <= parsed <= date(2100, 12, 31) else None
 
 
-def _forecast_with_rag(state: Dict[str, Any], base_date: Optional[date] = None) -> Dict[str, Any]:
+def _forecast_with_rag(
+    state: Dict[str, Any], base_date: Optional[date] = None, apply_ledger: bool = True
+) -> Dict[str, Any]:
+    """Projeção de 60 dias a partir da data do cliente ou, na falta dela, da data corrente."""
     rag = segment_outcome_stats(state.get("segment"))
-    return generate_mvp_forecast(state, base_date=base_date, rag_stats=rag)
+    return generate_mvp_forecast(
+        state,
+        base_date=base_date or current_reference_date(),
+        rag_stats=rag,
+        apply_ledger=apply_ledger,
+    )
 
 
 # =============================================================================
@@ -252,14 +278,22 @@ def logout_session(ctx: Dict[str, str] = Depends(require_auth)) -> Dict[str, Any
 # =============================================================================
 @app.get("/api/company")
 def read_company(
-    baseDate: Optional[str] = None, ctx: Dict[str, str] = Depends(require_auth)
+    baseDate: Optional[str] = None,
+    ledger: Optional[str] = None,
+    ctx: Dict[str, str] = Depends(require_auth),
 ) -> Dict[str, Any]:
+    """
+    `ledger=exclude` devolve a curva-base, sem lançamentos, baixas nem contas vencidas: o app
+    aplica o próprio caixa por cima. Sem o parâmetro, a curva já vem com tudo aplicado.
+    """
     state = get_company_state(ctx["company_id"], ctx["user_id"])
     if not state:
         raise HTTPException(status_code=404, detail="Empresa não encontrada.")
     return {
         "company": state,
-        "mvpForecast": _forecast_with_rag(state, _parse_base_date(baseDate)),
+        "mvpForecast": _forecast_with_rag(
+            state, _parse_base_date(baseDate), apply_ledger=(ledger != "exclude")
+        ),
     }
 
 
@@ -271,9 +305,18 @@ def update_company(
     payload = body.dict(exclude_unset=True)
     if "bills" in payload and payload["bills"] is not None:
         payload["bills"] = [b.dict() if hasattr(b, "dict") else b for b in payload["bills"]]
+    daily_history = payload.pop("dailyHistory", None)
     state = upsert_company_profile(ctx["company_id"], ctx["user_id"], payload)
     if not state:
         raise HTTPException(status_code=404, detail="Empresa não encontrada.")
+    if daily_history is not None:
+        rows = [
+            {"date": r["date"], "inflow": max(0.0, r["inflow"]), "outflow": max(0.0, r["outflow"])}
+            for r in (h.dict() if hasattr(h, "dict") else h for h in daily_history)
+            if _parse_base_date(r.get("date")) is not None
+        ]
+        upsert_history_daily(ctx["company_id"], rows, replace=True)
+        state = get_company_state(ctx["company_id"], ctx["user_id"]) or state
     return {
         "ok": True,
         "company": state,
@@ -395,7 +438,7 @@ def add_ledger_entry(
                 body.method,
                 body.description,
                 body.category,
-                body.date,
+                body.date or current_reference_date().isoformat(),
                 1 if body.future else 0,
                 body.dueDate,
                 body.installments,
@@ -423,6 +466,46 @@ def remove_ledger_entry(
     return {"ok": True, "company": state, "mvpForecast": _forecast_with_rag(state) if state else None}
 
 
+@app.put("/api/ledger")
+def sync_ledger(
+    body: LedgerSyncRequest,
+    baseDate: Optional[str] = None,
+    ctx: Dict[str, str] = Depends(require_auth),
+) -> Dict[str, Any]:
+    """
+    Recebe o caixa manual completo do app (lançamentos e baixas) e substitui o do servidor.
+    É o que mantém os alertas agendados coerentes com o que o lojista vê no app.
+    """
+    today_iso = current_reference_date().isoformat()
+    entries: List[Dict[str, Any]] = []
+    for idx, e in enumerate(body.entries):
+        if not (e.amount > 0 and e.amount < 1e12):
+            raise HTTPException(status_code=422, detail="Lançamento com valor inválido.")
+        entries.append(
+            {
+                "id": e.id or f"entry-{int(time.time() * 1000)}-{idx}",
+                "kind": e.kind,
+                "amount": e.amount,
+                "method": e.method,
+                "description": e.description,
+                "category": e.category,
+                "date": e.date or today_iso,
+                "future": e.future,
+                "dueDate": e.dueDate,
+                "installments": e.installments,
+            }
+        )
+    paid = [{"payableId": p.payableId, "paidDate": p.paidDate or today_iso} for p in body.paid]
+    state = replace_company_ledger(ctx["company_id"], ctx["user_id"], entries, paid)
+    if not state:
+        raise HTTPException(status_code=404, detail="Empresa não encontrada.")
+    return {
+        "ok": True,
+        "company": state,
+        "mvpForecast": _forecast_with_rag(state, _parse_base_date(baseDate)),
+    }
+
+
 @app.post("/api/ledger/paid")
 def mark_payable_paid(
     body: PaidRecordCreate,
@@ -432,7 +515,11 @@ def mark_payable_paid(
     with conn:
         conn.execute(
             "INSERT OR REPLACE INTO paid_records (company_id, payable_id, paid_date) VALUES (?, ?, ?)",
-            (ctx["company_id"], body.payableId, body.paidDate),
+            (
+                ctx["company_id"],
+                body.payableId,
+                body.paidDate or current_reference_date().isoformat(),
+            ),
         )
     conn.close()
     state = get_company_state(ctx["company_id"], ctx["user_id"])
