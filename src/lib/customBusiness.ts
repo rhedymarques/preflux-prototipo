@@ -360,6 +360,25 @@ export function buildCustomBusiness(
     balanceDate,
     currentBalance: startBalance,
   });
+
+  // Com extrato ou planilha importados, o Caixa mostra as linhas reais no lugar das de exemplo.
+  // Elas são só histórico: o saldo informado já as contém, então não mexem no saldo nem na curva.
+  const imported = (profile.importedTransactions ?? []).filter((t) => t.date <= today);
+  if (imported.length > 0) {
+    data.transactions = imported.map((t) => ({
+      id: t.id,
+      date: t.date,
+      description: t.description,
+      category: t.category,
+      payment: t.payment,
+      amount: t.amount,
+      origin: t.origin,
+    }));
+    data.importedHistory = {
+      from: imported.reduce((min, t) => (t.date < min ? t.date : min), today),
+      count: imported.length,
+    };
+  }
   return { business, data };
 }
 

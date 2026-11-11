@@ -672,7 +672,7 @@ export function CashScreen({
   const [date, setDate] = useState(today);
   // Se o dia virar (ou o negócio mudar) enquanto a tela está aberta, volta para o novo "hoje".
   useEffect(() => setDate(today), [today]);
-  const [period, setPeriod] = useState<1 | 7 | 14>(1);
+  const [period, setPeriod] = useState<1 | 7 | 14 | 30>(1);
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState<"recent" | "high" | "low">("recent");
   const searchRef = useRef<HTMLInputElement>(null);
@@ -685,7 +685,15 @@ export function CashScreen({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [openRequest]);
 
-  const firstDay = isoAddDays(today, -13);
+  // Com extrato importado dá para voltar até a linha mais antiga (limitado a 90 dias).
+  const importedFrom = data.importedHistory?.from;
+  const earliest = isoAddDays(today, -90);
+  const firstDay =
+    importedFrom && importedFrom < isoAddDays(today, -13)
+      ? importedFrom > earliest
+        ? importedFrom
+        : earliest
+      : isoAddDays(today, -13);
   const lastDay = isoAddDays(today, 59);
   const periodStart = isoAddDays(date, -(period - 1));
   const day = data.transactions.filter((t) => t.date >= periodStart && t.date <= date);
@@ -836,12 +844,20 @@ export function CashScreen({
         </button>
       )}
 
-      <SimulatedHistoryNotice custom={business.custom} what="Vendas e movimentações" />
+      {data.importedHistory ? (
+        <p className="rounded-xl border border-ok/25 bg-ok-soft px-3 py-2 text-[13px] leading-snug text-ink">
+          <strong className="text-ok">Movimentações do seu extrato importado.</strong>{" "}
+          {data.importedHistory.count} linhas desde {dateBR(data.importedHistory.from)}. Elas já
+          estão no saldo que você informou, por isso não alteram o saldo nem a previsão.
+        </p>
+      ) : (
+        <SimulatedHistoryNotice custom={business.custom} what="Vendas e movimentações" />
+      )}
 
       {/* Desktop: período, busca e ordenação das movimentações */}
       <div className="hidden flex-wrap items-center gap-3 lg:flex">
         <div
-          className="grid grid-cols-3 gap-1 rounded-full bg-surface-3/70 p-1"
+          className="flex gap-1 rounded-full bg-surface-3/70 p-1"
           role="radiogroup"
           aria-label="Período das movimentações"
         >
@@ -850,6 +866,7 @@ export function CashScreen({
               [1, "Dia"],
               [7, "7 dias"],
               [14, "14 dias"],
+              ...(data.importedHistory ? ([[30, "30 dias"]] as const) : []),
             ] as const
           ).map(([id, label]) => (
             <button

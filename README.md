@@ -77,6 +77,7 @@ Quando o backend está ativo, o cabeçalho exibe **`MVP · API ativa`**; depois 
 Variáveis de ambiente opcionais do servidor (`backend/`):
 - `GEMINI_API_KEY` ou `OPENAI_API_KEY`: ativa o conector HTTP real para Gemini 2.5 Flash ou GPT-4o-mini com payload Zero-PII e validação de JSON Schema (fallback determinístico automático em `< 3s` se ausente).
 - `WHATSAPP_API_URL` e `WHATSAPP_API_TOKEN`: ativa o disparo HTTP real nos alertas matinais (modo `dry_run` auditável por padrão).
+- `PREFLUX_REFERENCE_DATE` (opcional, `YYYY-MM-DD`): fixa a data que o servidor trata como "hoje"; sem ela vale a data corrente no fuso de Brasília.
 - `PREFLUX_CRON_SECRET`: protege as rotas agendadas `POST /api/alerts/morning-digest` e `POST /api/outcomes/measure`.
 
 ### Opção 3 — GitHub Pages (Link público na web)
@@ -94,10 +95,10 @@ Todos os comandos abaixo foram verificados e devem rodar com código `0`:
 # Verificar tipagem TypeScript
 pnpm typecheck
 
-# Executar testes automatizados do frontend, motor, Relatório Executivo PDF, atalhos, curva do servidor, premissas compartilhadas, calendário bancário e data real (18 testes)
+# Executar testes automatizados do frontend, motor, Relatório Executivo PDF, atalhos, curva do servidor, premissas compartilhadas, calendário bancário e data real (23 testes)
 pnpm test
 
-# Executar testes automatizados do backend FastAPI (11 suítes: data do cliente validada, premissas de custo compartilhadas com o frontend, FEBRABAN, OFX, Auth RLS, Walk-Forward + Monte Carlo 2000, LLM Zero-PII/Guardrails, Alertas WhatsApp e Aferição D+15)
+# Executar testes automatizados do backend FastAPI (16 suítes: paridade do motor e do caixa com o app, calendário para qualquer ano, importação de extrato, data do cliente validada, premissas de custo compartilhadas com o frontend, FEBRABAN, OFX, Auth RLS, Walk-Forward + Monte Carlo 2000, LLM Zero-PII/Guardrails, Alertas WhatsApp e Aferição D+15)
 pnpm test:api
 
 # Executar jobs agendados via CLI (Alertas Matinais WhatsApp e Aferição D+15 do Data Flywheel)

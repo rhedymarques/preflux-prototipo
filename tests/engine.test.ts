@@ -723,3 +723,75 @@ test("Sincronização do caixa: o formato do servidor vira lançamentos e baixas
   assert.equal(shift(23), -300); // 04/12: primeira parcela
   assert.equal(shift(59), 0); // 09/01: duas parcelas recebidas compensam o boleto
 });
+
+test("Importação de extrato: totais diários sem as contas fixas e linhas reais no Caixa", async () => {
+  const { parseCustomOFX, SAMPLE_OFX_STATEMENT } = await import("../src/lib/ofxParser.ts");
+  const { parseCustomCSV, toISODate } = await import("../src/lib/csvParser.ts");
+  const { aggregateDailyHistory } = await import("../src/lib/customBusiness.ts");
+
+  // As saídas que viraram contas fixas não entram no histórico operacional (evita dupla contagem).
+  const agg = aggregateDailyHistory(
+    [
+      { date: "2026-11-03", amount: 1000, isOut: false },
+      { date: "2026-11-03", amount: 300, isOut: true, billKey: "Aluguel-3" },
+      { date: "2026-11-03", amount: 80, isOut: true, billKey: "Padaria-3" },
+      { date: "2026-11-02", amount: 50, isOut: true },
+      { date: "data ruim", amount: 999, isOut: false },
+    ],
+    new Set(["Aluguel-3"]),
+  );
+  assert.deepEqual(agg, [
+    { date: "2026-11-02", inflow: 0, outflow: 50 },
+    { date: "2026-11-03", inflow: 1000, outflow: 80 },
+  ]);
+
+  const ofx = parseCustomOFX(SAMPLE_OFX_STATEMENT, "exemplo.ofx");
+  assert.ok(ofx.success);
+  assert.equal(ofx.transactions.length, ofx.validRows);
+  assert.equal(ofx.dailyHistory.length, ofx.historyDaysObserved);
+  const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0);
+  assert.ok(Math.abs(sum(ofx.dailyHistory.map((d) => d.inflow)) - ofx.totalInflow) <= 1);
+  // Todas as saídas do exemplo viraram contas fixas (até 6): o histórico operacional não as repete.
+  const billsTotal = sum(ofx.bills.map((b) => b.amount));
+  assert.ok(Math.abs(sum(ofx.dailyHistory.map((d) => d.outflow)) + billsTotal - ofx.totalOutflow) <= ofx.bills.length);
+  assert.ok(ofx.transactions.every((t) => t.origin === "extrato" && /^\d{4}-\d{2}-\d{2}$/.test(t.date)));
+  assert.ok(ofx.transactions[0].date >= ofx.transactions.at(-1)!.date, "mais recentes primeiro");
+
+  assert.equal(toISODate("05/11/2026"), "2026-11-05");
+  assert.equal(toISODate("2026-11-05"), "2026-11-05");
+  assert.equal(toISODate("dia 5"), null);
+  const csv = parseCustomCSV(
+    "data;descricao;tipo;categoria;forma;valor\n" +
+      "03/11/2026;Vendas do dia;entrada;Vendas;Pix;1.200,50\n" +
+      "04/11/2026;Vendas do dia;entrada;Vendas;Débito;800,00\n" +
+      "05/11/2026;Aluguel;saida;Aluguel;Boleto;3.000,00\n",
+    "caixa.csv",
+  );
+  assert.ok(csv.success);
+  assert.equal(csv.transactions.length, 3);
+  assert.equal(csv.transactions[0].date, "2026-11-05");
+  assert.equal(csv.transactions[0].amount, -3000);
+  assert.equal(csv.transactions[2].payment, "Pix");
+  assert.deepEqual(csv.dailyHistory, [
+    { date: "2026-11-03", inflow: 1200.5, outflow: 0 },
+    { date: "2026-11-04", inflow: 800, outflow: 0 },
+    { date: "2026-11-05", inflow: 0, outflow: 0 }, // o aluguel virou conta fixa
+  ]);
+
+  // No Caixa aparecem as linhas reais (até hoje) e elas não mexem no saldo nem na curva.
+  const profile = {
+    name: "Importado", segment: "Alimentação" as const, tenure: "Mais de 2 anos" as const,
+    source: "file" as const, bills: [], initialBalance: 5000, monthlySales: 30000,
+  };
+  const plain = buildCustomBusiness(profile, null, "2026-11-04");
+  const withImport = buildCustomBusiness(
+    { ...profile, importedTransactions: csv.transactions, dailyHistory: csv.dailyHistory },
+    null,
+    "2026-11-04",
+  );
+  assert.equal(plain.data.importedHistory, undefined);
+  assert.deepEqual(withImport.data.importedHistory, { from: "2026-11-03", count: 2 });
+  assert.deepEqual(withImport.data.transactions.map((t) => t.date), ["2026-11-04", "2026-11-03"]);
+  assert.equal(withImport.data.currentBalance, plain.data.currentBalance);
+  assert.deepEqual(withImport.business.forecast, plain.business.forecast);
+});

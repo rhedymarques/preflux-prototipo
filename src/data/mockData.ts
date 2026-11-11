@@ -124,7 +124,7 @@ export type PaymentMethod =
   | "Crédito parcelado"
   | "Dinheiro"
   | "Delivery (app)";
-export type TransactionOrigin = "maquininha" | "planilha" | "manual";
+export type TransactionOrigin = "maquininha" | "planilha" | "manual" | "extrato";
 
 export interface DailySale {
   date: string;
@@ -170,6 +170,11 @@ export interface OperationalData {
   transactions: CashTransaction[];
   payables: Payable[];
   receivables: { description: string; date: string; amount: number }[];
+  /**
+   * Presente quando as movimentações exibidas vêm de um extrato/planilha importado pelo usuário
+   * (em vez das movimentações de exemplo). `from` é a data mais antiga disponível.
+   */
+  importedHistory?: { from: string; count: number };
 }
 
 // ---------------------------------------------------------------------------
