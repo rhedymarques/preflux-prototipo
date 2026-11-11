@@ -1,6 +1,6 @@
 # Handoff Técnico Completo — `preflux-prototipo`
 
-> **Última atualização:** Seção 3.8 — curva do motor do servidor no gráfico, Caixa por período com busca/ordenação e atalhos restantes (sobre a sessão de ergonomia desktop da seção 3.7).
+> **Última atualização:** Seção 3.9 — unificação das premissas da série local e do motor do servidor (`shared/segment_priors.json`).
 > **Instrução para o próximo agente:** Leia este documento junto com [`AGENTS.md`](AGENTS.md), [`README.md`](README.md) e [`GUIA_DO_GRUPO.md`](GUIA_DO_GRUPO.md) antes de modificar o código.
 
 ---
@@ -167,6 +167,23 @@ Verificado em navegador (Chromium, 1366×768) com o backend FastAPI local ativo 
 5. **Transparência**: a barra lateral exibe "Dados sintéticos · hoje = 15/09/2026".
 6. **Documentação**: docstring de `backend/forecasting.py` corrigido (o baseline é a média móvel de 28 dias, como no código); onboarding descrito com seus 5 passos reais.
 
+### 3.9. Unificação das Premissas dos Dois Motores (Série Local × Motor do Servidor)
+Problema encontrado na seção 3.8: para o mesmo perfil, a série local e o servidor divergiam muito (preset *Padaria da Ana*: menor saldo −R$ 17.931 local vs. +R$ 1.659 no servidor). Os dois erravam em direções opostas.
+
+1. **Causas**:
+   - *Servidor*: `daily_sales_ratio` × sazonalidade semanal projetava até ~16% mais vendas que o faturamento mensal informado; no modo "somente vendas" o custo era zero (saldo subia o faturamento inteiro); e o histórico sintético somava um custo extra oculto (`dom_effect`) de ~3% dos custos.
+   - *Local*: `dailyCost` do negócio-modelo já embute despesas fixas; ao somar as contas cadastradas no onboarding, havia **dupla contagem**.
+2. **Fonte única de premissas**: [`shared/segment_priors.json`](shared/segment_priors.json) (margem bruta, sobra típica, participação de cartão, sazonalidade, dispersão), lida por `backend/engine.py` e por [`src/lib/segmentPriors.ts`](src/lib/segmentPriors.ts). São premissas **sintéticas** de segmento, não benchmarks de mercado.
+3. **Regra de custos idêntica nos dois lados** (`resolve_cost_structure` / `resolveCostStructure`):
+   - vendas normalizadas para que 30,4 dias somem o faturamento informado;
+   - custo variável = (1 − margem bruta) das vendas;
+   - despesa fixa típica do segmento = margem bruta − sobra típica. As contas cadastradas **substituem** essa estimativa e passam a cair no vencimento; só o que falta para o típico segue diluído por dia. Sem dupla contagem e sem salto ao cadastrar a primeira conta. Contas acima do típico aumentam o custo total.
+4. **Modo "somente vendas" no servidor**: a curva passa a usar a despesa típica do segmento em vez de custo zero. `coverageMode = "sales_only"` e a trava `marginLocked` continuam iguais.
+5. **Faixa de incerteza local** calibrada (fator 0,16 sobre `sigmaRatio`) para ter a largura que o Monte Carlo do servidor produz.
+6. **Resultado medido** (12 perfis: 4 segmentos × contas em 0%, 25% e 40% do faturamento; e os 3 presets do onboarding em navegador com a API local): saldo final de 60 dias a ~1–3% do faturamento do período entre os dois motores; larguras de faixa equivalentes. Presets: *Padaria da Ana* menor saldo R$ 2.513 (local) vs. R$ 542 (servidor), mesma data; *Boteco da Vila* fim R$ 18.306 vs. R$ 18.712; *Ateliê Sol* fim R$ 33.466 vs. R$ 32.649.
+7. **Diferença residual conhecida**: o servidor liquida cartão só em dia útil e desloca boletos para o próximo dia útil; a série local não. Em margens muito estreitas com contas grandes (Mercado com contas em 25% do faturamento) isso ainda pode mudar o sinal do menor saldo (R$ 5.348 local vs. −R$ 6.910 servidor).
+8. **Não afetado**: os 4 negócios de demonstração (`seriesConfig` em `mockData.ts`) continuam com suas curvas calibradas à mão. Testes de paridade: `test_cost_structure_shared_priors_and_calibration` (backend) e "Premissas compartilhadas…" (frontend) esperam os mesmos números.
+
 ---
 
 ## 4. Como Visualizar e Verificar o Projeto
@@ -181,8 +198,8 @@ Todos os comandos abaixo devem passar com código de saída `0`:
 
 ```bash
 pnpm typecheck      # Verifica tipos TypeScript (tsc --noEmit)
-pnpm test           # Executa os 14 testes automatizados do frontend/motor/PDF/atalhos/curva do servidor (tests/engine.test.ts)
-pnpm test:api       # Executa os 9 testes automatizados do backend FastAPI (backend/tests/test_mvp_backend.py)
+pnpm test           # Executa os 15 testes automatizados do frontend/motor/PDF/atalhos/curva do servidor/premissas (tests/engine.test.ts)
+pnpm test:api       # Executa os 10 testes automatizados do backend FastAPI (backend/tests/test_mvp_backend.py)
 pnpm build          # Compila o bundle de produção em dist/ via Vite 8 (base: './')
 pnpm build:single   # Executa vite build + scripts/build-single.mjs gerando preflux_app.html
 ```
@@ -193,7 +210,7 @@ pnpm build:single   # Executa vite build + scripts/build-single.mjs gerando pref
 
 0. **Pendências de produto em aberto (ver seção 3.8 para o que já foi resolvido)**:
    - **Data de referência fixa**: "hoje" continua sendo `START_DATE = 2026-09-15` no frontend e `date(2026, 9, 15)` em `backend/engine.py`. Não foi alterado de propósito: os 4 negócios de demonstração são calibrados para essa janela (contas pontuais de outubro, textos como "aperto perto do dia 10", testes). Ancorar na data corrente exige tornar a data um parâmetro por negócio (≈45 usos de `START_DATE`) e decidir o que acontece com os cenários de demonstração — é decisão de produto.
-   - **Dois motores, duas curvas**: para o mesmo perfil, a série sintética local (`generateSeries`) e o motor do servidor podem divergir bastante (no teste com o preset *Padaria da Ana*: menor saldo −R$ 17.931 local vs. +R$ 1.659 no servidor). Vale alinhar os priors de custo/margem dos dois lados.
+   - **Timing de liquidação na série local**: os dois motores já partem das mesmas premissas (seção 3.9), mas a série local ainda não modela liquidação de cartão em dia útil nem deslocamento de boletos por feriado/fim de semana, como o servidor faz.
    - Lançamentos manuais do Caixa diário ficam só no `localStorage` (não são enviados a `/api/ledger/entries`); a curva do servidor recebe o deslocamento deles localmente via `applyLedger`.
    - Os 4 negócios de demonstração continuam 100% sintéticos locais (não passam pelo backend).
    - Caixa diário: o histórico sintético tem 14 dias; períodos maiores dependem de dados reais importados.

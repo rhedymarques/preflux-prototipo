@@ -181,7 +181,9 @@ def build_operating_history_series(
             val = wd_mean + float(rng.normal(0.0, 25.0))
         else:
             weekly_harmonic = math.cos((2.0 * math.pi * curr.weekday()) / 7.0) * (daily_sales_base * 0.06)
-            dom_effect = (1.0 if curr.day in (5, 6, 7, 15, 20) else 0.0) * (-daily_cost_base * 0.18)
+            # Concentração de saídas em dias típicos de vencimento, compensada nos demais dias:
+            # muda o formato do mês sem acrescentar custo ao total (média mensal ~zero).
+            dom_effect = (-1.0 if curr.day in (5, 6, 7, 15, 20) else 5.0 / 25.4) * (daily_cost_base * 0.18)
             val = expected_flow + weekly_harmonic + dom_effect + float(rng.normal(0.0, noise_scale))
         dates.append(curr)
         values.append(val)

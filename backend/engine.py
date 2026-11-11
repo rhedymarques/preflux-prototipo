@@ -10,7 +10,9 @@ Implementa:
 
 from __future__ import annotations
 
+import json
 from datetime import date, timedelta
+from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from .ai_client import (
@@ -24,53 +26,51 @@ from .calendar_br import next_business_day, nth_business_day
 from .forecasting import fit_and_simulate_forecast
 
 
+_PRIORS_PATH = Path(__file__).resolve().parent.parent / "shared" / "segment_priors.json"
+_PRIORS_FILE: Dict[str, Any] = json.loads(_PRIORS_PATH.read_text(encoding="utf-8"))
+DAYS_PER_MONTH: float = float(_PRIORS_FILE["daysPerMonth"])
+MONDAY_FACTOR: float = float(_PRIORS_FILE["mondayFactor"])
+
+# Premissas por segmento — fonte única em shared/segment_priors.json, a mesma lida pelo frontend
+# (src/lib/segmentPriors.ts), para que a série local e o motor do servidor partam dos mesmos números.
 SEGMENT_PRIORS: Dict[str, Dict[str, Any]] = {
-    "Bar e restaurante": {
-        "template_id": "bar",
-        "daily_sales_ratio": 2150.0 / 62000.0,
-        "daily_cost_ratio": 1020.0 / 62000.0,
-        "sigma_ratio": 1050.0 / 62000.0,
-        "weekend_boost": 1.38,
-        "card_share": 0.48,
-        "gross_margin": 0.56,
-    },
-    "Loja de roupas": {
-        "template_id": "loja",
-        "daily_sales_ratio": 2900.0 / 78000.0,
-        "daily_cost_ratio": 1150.0 / 78000.0,
-        "sigma_ratio": 1400.0 / 78000.0,
-        "weekend_boost": 1.24,
-        "card_share": 0.68,
-        "gross_margin": 0.52,
-    },
-    "Mercado de bairro": {
-        "template_id": "mercado",
-        "daily_sales_ratio": 3000.0 / 92000.0,
-        "daily_cost_ratio": 2050.0 / 92000.0,
-        "sigma_ratio": 1250.0 / 92000.0,
-        "weekend_boost": 1.18,
-        "card_share": 0.42,
-        "gross_margin": 0.24,
-    },
-    "Alimentação": {
-        "template_id": "cafe",
-        "daily_sales_ratio": 980.0 / 28000.0,
-        "daily_cost_ratio": 520.0 / 28000.0,
-        "sigma_ratio": 900.0 / 28000.0,
-        "weekend_boost": 1.15,
-        "card_share": 0.45,
-        "gross_margin": 0.48,
-    },
-    "Outro": {
-        "template_id": "cafe",
-        "daily_sales_ratio": 1100.0 / 32000.0,
-        "daily_cost_ratio": 600.0 / 32000.0,
-        "sigma_ratio": 950.0 / 32000.0,
-        "weekend_boost": 1.10,
-        "card_share": 0.45,
-        "gross_margin": 0.45,
-    },
+    name: {
+        "template_id": cfg["templateId"],
+        "weekend_boost": float(cfg["weekendBoost"]),
+        "card_share": float(cfg["cardShare"]),
+        "gross_margin": float(cfg["grossMargin"]),
+        "typical_net_margin": float(cfg["typicalNetMargin"]),
+        "sigma_ratio": float(cfg["sigmaRatio"]),
+    }
+    for name, cfg in _PRIORS_FILE["segments"].items()
 }
+
+
+def resolve_cost_structure(
+    monthly_sales: float, prior: Dict[str, Any], total_monthly_bills: float
+) -> Dict[str, float]:
+    """
+    Converte faturamento mensal + contas fixas informadas em bases diárias coerentes:
+    - vendas: a soma esperada de 30,4 dias é igual ao faturamento informado (a sazonalidade semanal
+      redistribui as vendas entre os dias, sem inflar o total do mês);
+    - custo variável: (1 - margem bruta) das vendas;
+    - despesas fixas não informadas: o segmento tem uma despesa fixa típica (margem bruta menos a
+      sobra típica). O que o lojista cadastra como conta substitui essa estimativa e passa a cair
+      na data de vencimento; só o que falta para o típico continua diluído por dia. Assim não há
+      dupla contagem e cadastrar uma conta nunca muda o total de custos de forma abrupta.
+    """
+    avg_season = (2.0 * prior["weekend_boost"] + MONDAY_FACTOR + 4.0) / 7.0
+    daily_sales = monthly_sales / DAYS_PER_MONTH / avg_season
+    variable_daily = monthly_sales * (1.0 - prior["gross_margin"]) / DAYS_PER_MONTH
+    typical_overhead = monthly_sales * max(0.0, prior["gross_margin"] - prior["typical_net_margin"])
+    unlisted_overhead = max(0.0, typical_overhead - max(0.0, total_monthly_bills))
+    return {
+        "dailySales": daily_sales,
+        "variableDailyCost": variable_daily,
+        "unlistedOverheadDaily": unlisted_overhead / DAYS_PER_MONTH,
+        "dailyCost": variable_daily + unlisted_overhead / DAYS_PER_MONTH,
+        "typicalMonthlyOverhead": typical_overhead,
+    }
 
 
 def resolve_cold_start_stage(history_days: int, tenure: str) -> Dict[str, Any]:
@@ -137,8 +137,12 @@ def generate_mvp_forecast(
         str(company_state.get("tenure") or "Mais de 2 anos"),
     )
 
-    daily_sales_base = monthly_sales * prior["daily_sales_ratio"] * free_receivables_factor
-    daily_cost_base = (monthly_sales * prior["daily_cost_ratio"]) if coverage_mode == "full_cash" else 0.0
+    total_monthly_bills = sum(max(0.0, float(b.get("amount") or 0.0)) for b in bills)
+    costs = resolve_cost_structure(monthly_sales, prior, total_monthly_bills)
+    daily_sales_base = costs["dailySales"] * free_receivables_factor
+    # No modo "somente vendas" as despesas fixas ainda não foram informadas: a curva usa a despesa
+    # típica do segmento (em vez de custo zero) e as conclusões seguem travadas pelo diagnóstico.
+    daily_cost_base = costs["dailyCost"]
     sigma_base = monthly_sales * prior["sigma_ratio"] * cold_start["dispersionMultiplier"]
 
     # Pré-calcula deslocamento de boletos recorrentes para dias úteis FEBRABAN em cada mês da janela
@@ -218,8 +222,7 @@ def generate_mvp_forecast(
     neg_days = sum(1 for p in points if p["central"] < 0)
 
     # Diagnóstico de Causa-Raiz e Travas Determinísticas
-    total_monthly_bills = sum(float(b.get("amount") or 0.0) for b in bills)
-    structural_outflow = total_monthly_bills + (daily_cost_base * 30.0)
+    structural_outflow = total_monthly_bills + (daily_cost_base * DAYS_PER_MONTH)
 
     if coverage_mode == "sales_only":
         diagnosis = {

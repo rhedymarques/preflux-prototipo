@@ -17,6 +17,7 @@ import {
 } from "../data/mockData";
 import { formatBRL, formatShortDate } from "./format";
 import { genericStatus, levelOf, summarize } from "./forecast";
+import { DAYS_PER_MONTH, resolveCostStructure, segmentPrior } from "./segmentPriors";
 
 export const SEGMENTS = [
   "Bar e restaurante",
@@ -110,21 +111,29 @@ export function buildCustomBusiness(
       ? profile.monthlySales
       : template.simulation.monthlySales;
   const salesScale = monthly / template.simulation.monthlySales;
+  const prior = segmentPrior(profile.segment);
+  // Agenda de cartão já antecipada/comprometida reduz o que ainda entra (mesma regra do backend).
   const encumberedFactor =
-    profile.encumberedReceivablesPct && profile.encumberedReceivablesPct > 0
-      ? 1 - Math.min(0.9, profile.encumberedReceivablesPct / 100) * 0.5
-      : 1;
+    1 - (Math.min(90, Math.max(0, profile.encumberedReceivablesPct ?? 0)) / 100) * prior.cardShare;
   const startBalance =
     profile.initialBalance !== undefined && Number.isFinite(profile.initialBalance)
       ? profile.initialBalance
       : baseCfg.start;
 
+  // O ritmo (dias da semana, início de mês mais fraco) vem do negócio parecido; o nível é
+  // normalizado para que um mês de vendas previstas some o faturamento informado.
+  const weekdayAvg = baseCfg.weekday.reduce((sum, w) => sum + w, 0) / baseCfg.weekday.length;
+  const dipAvg = (12 * baseCfg.monthStartDip + (DAYS_PER_MONTH - 12)) / DAYS_PER_MONTH;
+  const totalBills = bills.reduce((sum, b) => sum + b.amount, 0);
+  const costs = resolveCostStructure(monthly, prior, totalBills);
+
   const params = {
     ...baseCfg,
     start: startBalance,
-    dailySales: Math.round(baseCfg.dailySales * salesScale * encumberedFactor),
-    dailyCost: Math.round(baseCfg.dailyCost * salesScale),
-    sigma: Math.round(baseCfg.sigma * salesScale * sigmaByTenure[profile.tenure]),
+    dailySales: Math.round((monthly / DAYS_PER_MONTH / weekdayAvg / dipAvg) * encumberedFactor),
+    dailyCost: Math.round(costs.dailyCost),
+    // 0,16 calibra a largura da faixa local com a que o Monte Carlo do servidor produz.
+    sigma: Math.round(monthly * prior.sigmaRatio * 0.16 * sigmaByTenure[profile.tenure]),
     noise: Math.round(baseCfg.noise * salesScale),
     scheduled: bills.map((b) => ({
       label: b.label,
@@ -136,7 +145,6 @@ export function buildCustomBusiness(
   const forecast = fromServer ? server!.points : generateSeries(params);
   const summary = summarize(forecast);
   const level = levelOf(forecast);
-  const totalBills = bills.reduce((sum, b) => sum + b.amount, 0);
   const largest = [...bills].sort((a, b) => b.amount - a.amount)[0];
   const lowHistory = profile.tenure === "Menos de 6 meses";
   const name = profile.name.trim() || "Meu negócio";
