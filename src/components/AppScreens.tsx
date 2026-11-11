@@ -1161,8 +1161,9 @@ function Transaction({
   showDate?: boolean;
 }) {
   const income = item.amount > 0;
-  const isManual = item.id.includes("-manual-");
-  const baseManualId = isManual ? item.id.replace(/-\d+$/, "") : item.id;
+  // Só lançamentos manuais podem ser excluídos aqui. O registro "Pagamento · …" de uma conta
+  // baixada se desfaz pela própria conta ("Desfazer"), não pela exclusão do lançamento.
+  const isManual = item.id.includes("-manual-") && !item.id.startsWith("pagamento-");
   return (
     <li className="flex items-center gap-3 border-b border-line py-3 last:border-0">
       <span
@@ -1189,7 +1190,7 @@ function Transaction({
         {isManual && onDelete && (
           <button
             type="button"
-            onClick={() => onDelete(baseManualId)}
+            onClick={() => onDelete(item.id)}
             aria-label={`Remover lançamento ${item.description}`}
             className="grid size-9 place-items-center rounded-full text-muted hover:bg-risk-soft hover:text-risk"
           >

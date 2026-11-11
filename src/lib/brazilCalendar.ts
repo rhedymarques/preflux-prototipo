@@ -1,7 +1,7 @@
 import type { CustomBill } from "./customBusiness";
 
 /**
- * Feriados nacionais fixos (MM-DD) e móveis FEBRABAN (2025–2027)
+ * Feriados nacionais fixos (MM-DD). Os móveis FEBRABAN são calculados em `movableHolidaysISO`.
  */
 const FIXED_HOLIDAYS_MMDD = new Set([
   "01-01", // Confraternização Universal
@@ -15,20 +15,44 @@ const FIXED_HOLIDAYS_MMDD = new Set([
   "12-25", // Natal
 ]);
 
-const MOVABLE_HOLIDAYS_ISO = new Set([
-  "2025-03-03",
-  "2025-03-04",
-  "2025-04-18",
-  "2025-06-19",
-  "2026-02-16",
-  "2026-02-17",
-  "2026-04-03",
-  "2026-06-04",
-  "2027-02-08",
-  "2027-02-09",
-  "2027-03-26",
-  "2027-05-27",
-]);
+/** Domingo de Páscoa (UTC, meio-dia) pelo algoritmo gregoriano anônimo (Meeus/Jones/Butcher). */
+export function easterSunday(year: number): Date {
+  const a = year % 19;
+  const b = Math.floor(year / 100);
+  const c = year % 100;
+  const d = Math.floor(b / 4);
+  const e = b % 4;
+  const f = Math.floor((b + 8) / 25);
+  const g = Math.floor((b - f + 1) / 3);
+  const h = (19 * a + b - d - g + 15) % 30;
+  const i = Math.floor(c / 4);
+  const k = c % 4;
+  const l = (32 + 2 * e + 2 * i - h - k) % 7;
+  const m = Math.floor((a + 11 * h + 22 * l) / 451);
+  const n = h + l - 7 * m + 114;
+  return new Date(Date.UTC(year, Math.floor(n / 31) - 1, (n % 31) + 1, 12));
+}
+
+const movableCache = new Map<number, Set<string>>();
+
+/**
+ * Feriados bancários móveis FEBRABAN de um ano, derivados da Páscoa: segunda e terça de Carnaval
+ * (48 e 47 dias antes), Sexta-Feira Santa (2 dias antes) e Corpus Christi (60 dias depois).
+ * Calculados para qualquer ano, como no backend (`calendar_br.movable_holidays`).
+ */
+export function movableHolidaysISO(year: number): Set<string> {
+  let cached = movableCache.get(year);
+  if (!cached) {
+    const easter = easterSunday(year).getTime();
+    cached = new Set(
+      [-48, -47, -2, 60].map((offset) =>
+        new Date(easter + offset * 86_400_000).toISOString().slice(0, 10),
+      ),
+    );
+    movableCache.set(year, cached);
+  }
+  return cached;
+}
 
 export type TaxRegime = "MEI" | "Simples Nacional";
 
@@ -42,7 +66,7 @@ export function isBusinessDayISO(iso: string): boolean {
   if (wd === 0 || wd === 6) return false; // Domingo ou Sábado
   const mmdd = iso.slice(5, 10);
   if (FIXED_HOLIDAYS_MMDD.has(mmdd)) return false;
-  if (MOVABLE_HOLIDAYS_ISO.has(iso)) return false;
+  if (movableHolidaysISO(dt.getUTCFullYear()).has(iso)) return false;
   return true;
 }
 

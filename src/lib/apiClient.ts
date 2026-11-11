@@ -1,5 +1,6 @@
 import type { CustomProfile } from "./customBusiness";
 import type { ForecastPoint, ForecastSource } from "../data/mockData";
+import type { LedgerEntry, PaidRecord } from "./ledger";
 
 export interface MvpSession {
   token: string;
@@ -195,6 +196,10 @@ export async function syncCompanyToBackend(profile: CustomProfile): Promise<void
         source: profile.source,
         encumberedReceivablesPct: profile.encumberedReceivablesPct ?? 0,
         historyDays: profile.historyDays ?? 14,
+        balanceDate: profile.balanceDate,
+        // Só os totais diários do extrato importado seguem para o servidor (treino do modelo);
+        // as linhas do extrato ficam no dispositivo.
+        dailyHistory: profile.dailyHistory,
         bills: profile.bills,
       }),
     });
@@ -282,6 +287,8 @@ export function parseServerForecast(bundle: unknown): ServerForecast | null {
       improvementPct: Number(f.model.improvementPct || 0),
       historySource: String(f.model.historySource || "segment_prior_calibrated"),
       monteCarloPaths: Number(f.monteCarlo?.paths || 2000),
+      observedDays: Number(f.model.observedDays || 0),
+      mlWeight: Number(f.model.mlWeight || 0),
     },
   };
 }
@@ -294,7 +301,9 @@ export async function fetchServerForecast(baseDate?: string): Promise<ServerFore
   const session = loadMvpSession();
   if (!session || session.token.startsWith("local_token_")) return null;
   try {
-    const query = baseDate ? `?baseDate=${encodeURIComponent(baseDate)}` : "";
+    // `ledger=exclude`: o servidor devolve a curva-base e o app aplica o próprio caixa por cima
+    // (`applyLedger`), para os lançamentos não contarem duas vezes.
+    const query = `?ledger=exclude${baseDate ? `&baseDate=${encodeURIComponent(baseDate)}` : ""}`;
     const res = await fetchWithTimeout(
       `/api/company${query}`,
       { method: "GET", headers: { Authorization: `Bearer ${session.token}` } },
@@ -305,6 +314,108 @@ export async function fetchServerForecast(baseDate?: string): Promise<ServerFore
     return parseServerForecast(data?.mvpForecast);
   } catch {
     return null;
+  }
+}
+
+/** Token da sessão real do MVP, ou `null` sem login (ou com sessão apenas local). */
+export function realSessionToken(): string | null {
+  const session = loadMvpSession();
+  return session && !session.token.startsWith("local_token_") ? session.token : null;
+}
+
+/** Converte o caixa manual guardado no servidor para o formato do app. */
+export function parseServerLedger(
+  company: unknown,
+): { entries: LedgerEntry[]; paid: PaidRecord[] } | null {
+  const c = company as { entries?: unknown; paid?: unknown } | null;
+  if (!c || !Array.isArray(c.entries) || !Array.isArray(c.paid)) return null;
+  const entries: LedgerEntry[] = [];
+  for (const raw of c.entries as Record<string, unknown>[]) {
+    // Liquidações conciliadas de extrato ficam só no servidor: já compõem o saldo bancário.
+    if (raw?.reconciledAcquirer) continue;
+    const amount = Number(raw?.amount);
+    if (typeof raw?.id !== "string" || typeof raw?.date !== "string" || !(amount > 0)) continue;
+    entries.push({
+      id: raw.id,
+      businessId: "custom",
+      kind: raw.kind === "out" ? "out" : "in",
+      amount,
+      date: raw.date.slice(0, 10),
+      description: String(raw.description ?? ""),
+      category: String(raw.category ?? "Vendas"),
+      payment: String(raw.method ?? "Pix"),
+      installments: Math.max(1, Number(raw.installments) || 1),
+      future: Boolean(raw.future),
+      dueDate: typeof raw.dueDate === "string" ? raw.dueDate.slice(0, 10) : undefined,
+    });
+  }
+  const paid: PaidRecord[] = [];
+  for (const raw of c.paid as Record<string, unknown>[]) {
+    if (typeof raw?.payableId !== "string" || typeof raw?.paidDate !== "string") continue;
+    paid.push({ payableId: raw.payableId, businessId: "custom", paidDate: raw.paidDate.slice(0, 10) });
+  }
+  return { entries, paid };
+}
+
+/** Lê o caixa manual de "Meu negócio" guardado no servidor. `null` sem sessão real ou em falha. */
+export async function fetchServerLedger(): Promise<{
+  entries: LedgerEntry[];
+  paid: PaidRecord[];
+} | null> {
+  const token = realSessionToken();
+  if (!token) return null;
+  try {
+    const res = await fetchWithTimeout(
+      "/api/company?ledger=exclude",
+      { method: "GET", headers: { Authorization: `Bearer ${token}` } },
+      6000,
+    );
+    if (!res.ok) return null;
+    return parseServerLedger((await res.json())?.company);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Envia o caixa manual completo de "Meu negócio" (lançamentos e baixas), substituindo o do
+ * servidor. É o que mantém os alertas agendados coerentes com o que aparece no app.
+ */
+export async function pushServerLedger(
+  entries: LedgerEntry[],
+  paid: PaidRecord[],
+  baseDate?: string,
+): Promise<boolean> {
+  const token = realSessionToken();
+  if (!token) return false;
+  try {
+    const query = baseDate ? `?baseDate=${encodeURIComponent(baseDate)}` : "";
+    const res = await fetchWithTimeout(
+      `/api/ledger${query}`,
+      {
+        method: "PUT",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+        body: JSON.stringify({
+          entries: entries.map((e) => ({
+            id: e.id,
+            kind: e.kind,
+            amount: e.amount,
+            method: e.payment,
+            description: e.description,
+            category: e.category,
+            date: e.date,
+            future: e.future,
+            dueDate: e.dueDate ?? null,
+            installments: e.installments,
+          })),
+          paid: paid.map((p) => ({ payableId: p.payableId, paidDate: p.paidDate })),
+        }),
+      },
+      6000,
+    );
+    return res.ok;
+  } catch {
+    return false;
   }
 }
 

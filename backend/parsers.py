@@ -112,6 +112,30 @@ def _normalize_iso_date(raw: str) -> str:
     return "2026-09-15"
 
 
+def _daily_history_without_bills(
+    daily_agg: Dict[str, Dict[str, Any]], bill_keys: set
+) -> List[Dict[str, Any]]:
+    """
+    Totais diários para o treino do modelo. As saídas atribuídas às contas fixas escolhidas ficam
+    de fora de `outflow` (e aparecem em `billOutflow`): a previsão já desconta essas contas no
+    vencimento, e mantê-las no histórico operacional seria contá-las duas vezes.
+    """
+    history: List[Dict[str, Any]] = []
+    for d, vals in sorted(daily_agg.items()):
+        bill_out = sum(v for k, v in (vals.get("byKey") or {}).items() if k in bill_keys)
+        operating_out = max(0.0, vals["outflow"] - bill_out)
+        history.append(
+            {
+                "date": d,
+                "inflow": round(vals["inflow"], 2),
+                "outflow": round(operating_out, 2),
+                "billOutflow": round(bill_out, 2),
+                "netFlow": round(vals["inflow"] - operating_out, 2),
+            }
+        )
+    return history
+
+
 def parse_ofx(content: str, file_name: str = "extrato.ofx") -> Dict[str, Any]:
     """
     Parser Universal de arquivos .OFX (Itaú, Bradesco, BB, Santander, Caixa, Nubank PJ, Inter, Cora, Sicredi, Stone).
@@ -181,6 +205,8 @@ def parse_ofx(content: str, file_name: str = "extrato.ofx") -> Dict[str, Any]:
             day_num = int(dt_posted.split("-")[2])
             bill_label = re.sub(r"^(PAGTO|BOLETO|DEB\s*AUT|PIX\s*ENVIADO)\s*[-:]?\s*", "", clean_desc, flags=re.IGNORECASE).strip() or clean_desc
             bill_key = f"{bill_label[:28]}-{day_num}"
+            by_key = day_bucket.setdefault("byKey", {})
+            by_key[bill_key] = by_key.get(bill_key, 0.0) + amount
             if bill_key in bills_map:
                 bills_map[bill_key]["amount"] += amount
             else:
@@ -215,19 +241,12 @@ def parse_ofx(content: str, file_name: str = "extrato.ofx") -> Dict[str, Any]:
             "fileName": file_name,
         }
 
-    sorted_bills = sorted(bills_map.values(), key=lambda b: b["amount"], reverse=True)[:6]
+    top_bills = sorted(bills_map.items(), key=lambda kv: kv[1]["amount"], reverse=True)[:6]
+    sorted_bills = [b for _, b in top_bills]
     for b in sorted_bills:
         b["amount"] = round(b["amount"])
 
-    daily_history = [
-        {
-            "date": d,
-            "inflow": round(vals["inflow"], 2),
-            "outflow": round(vals["outflow"], 2),
-            "netFlow": round(vals["inflow"] - vals["outflow"], 2),
-        }
-        for d, vals in sorted(daily_agg.items())
-    ]
+    daily_history = _daily_history_without_bills(daily_agg, {key for key, _ in top_bills})
 
     # Estima faturamento mensal com base no horizonte de dias observado no extrato
     days_span = max(1, len(unique_dates))
@@ -338,6 +357,8 @@ def parse_csv_backend(text: str, file_name: str = "planilha.csv") -> Dict[str, A
             day_num = int(m_iso.group(1)) if m_iso else (int(m_br.group(1)) if m_br else 15)
             day_num = min(28, max(1, day_num))
             key = f"{clean_desc[:28]}-{day_num}"
+            by_key = day_bucket.setdefault("byKey", {})
+            by_key[key] = by_key.get(key, 0.0) + amt
             if key in bills_map:
                 bills_map[key]["amount"] += amt
             else:
@@ -372,19 +393,12 @@ def parse_csv_backend(text: str, file_name: str = "planilha.csv") -> Dict[str, A
             "fileName": file_name,
         }
 
-    sorted_bills = sorted(bills_map.values(), key=lambda b: b["amount"], reverse=True)[:6]
+    top_bills = sorted(bills_map.items(), key=lambda kv: kv[1]["amount"], reverse=True)[:6]
+    sorted_bills = [b for _, b in top_bills]
     for b in sorted_bills:
         b["amount"] = round(b["amount"])
 
-    daily_history = [
-        {
-            "date": d,
-            "inflow": round(vals["inflow"], 2),
-            "outflow": round(vals["outflow"], 2),
-            "netFlow": round(vals["inflow"] - vals["outflow"], 2),
-        }
-        for d, vals in sorted(daily_agg.items())
-    ]
+    daily_history = _daily_history_without_bills(daily_agg, {key for key, _ in top_bills})
 
     estimated_monthly_sales = round(total_inflow * 4.3) if (0 < valid_rows <= 7 and total_inflow > 0) else round(total_inflow)
     coverage_mode = "full_cash" if (total_outflow > 0 and len(sorted_bills) > 0) else "sales_only"

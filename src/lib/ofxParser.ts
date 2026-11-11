@@ -1,4 +1,10 @@
-import type { CustomBill } from "./customBusiness";
+import {
+  MAX_IMPORTED_TRANSACTIONS,
+  aggregateDailyHistory,
+  type CustomBill,
+  type DailyHistoryRow,
+  type ImportedTransaction,
+} from "./customBusiness";
 import { parseNumericValue } from "./csvParser";
 
 export interface OfxParseResult {
@@ -18,6 +24,10 @@ export interface OfxParseResult {
   estimatedMonthlySales: number;
   coverageMode: "sales_only" | "full_cash";
   bills: CustomBill[];
+  /** Totais diários (sem as saídas que viraram contas fixas), para o modelo do servidor. */
+  dailyHistory: DailyHistoryRow[];
+  /** Todas as linhas válidas, mais recentes primeiro, para exibir no Caixa. */
+  transactions: ImportedTransaction[];
   sampleEntries: Array<{
     id: string;
     date: string;
@@ -115,6 +125,8 @@ export function parseCustomOFX(content: string, fileName = "extrato.ofx"): OfxPa
     estimatedMonthlySales: 0,
     coverageMode: "sales_only",
     bills: [],
+    dailyHistory: [],
+    transactions: [],
     sampleEntries: [],
   });
 
@@ -151,6 +163,7 @@ export function parseCustomOFX(content: string, fileName = "extrato.ofx"): OfxPa
   const uniqueDates = new Set<string>();
   const billsMap = new Map<string, { label: string; amount: number; day: number }>();
   const sampleEntries: OfxParseResult["sampleEntries"] = [];
+  const rows: { date: string; amount: number; isOut: boolean; billKey?: string }[] = [];
 
   blocks.forEach((block, idx) => {
     const amtRaw = extractOfxTag(block, "TRNAMT");
@@ -169,6 +182,7 @@ export function parseCustomOFX(content: string, fileName = "extrato.ofx"): OfxPa
     const isOut = signedAmt < 0 || ["DEBIT", "PAYMENT", "FEE", "XFER_OUT"].includes(trnType);
     uniqueDates.add(dtPosted);
     const reconciledAcquirer = !isOut && isAcquirerSettlement(cleanDesc);
+    let billKey: string | undefined;
 
     if (isOut) {
       totalOutflow += amount;
@@ -178,6 +192,7 @@ export function parseCustomOFX(content: string, fileName = "extrato.ofx"): OfxPa
           .replace(/^(PAGTO|BOLETO|DEB\s*AUT|PIX\s*ENVIADO)\s*[-:]?\s*/i, "")
           .trim() || cleanDesc;
       const key = `${label.slice(0, 28)}-${dayNum}`;
+      billKey = key;
       const existing = billsMap.get(key);
       if (existing) {
         existing.amount += amount;
@@ -192,6 +207,7 @@ export function parseCustomOFX(content: string, fileName = "extrato.ofx"): OfxPa
       }
     }
 
+    rows.push({ date: dtPosted, amount, isOut, billKey });
     sampleEntries.push({
       id: fitid,
       date: dtPosted,
@@ -206,15 +222,28 @@ export function parseCustomOFX(content: string, fileName = "extrato.ofx"): OfxPa
     return emptyFail("Nenhuma transação financeira válida foi encontrada no extrato .OFX.");
   }
 
-  const bills: CustomBill[] = Array.from(billsMap.values())
-    .sort((a, b) => b.amount - a.amount)
-    .slice(0, 6)
-    .map((b, idx) => ({
-      id: `ofx-bill-${idx + 1}`,
-      label: b.label,
-      amount: Math.round(b.amount),
-      day: b.day,
-    }));
+  const topBills = Array.from(billsMap.entries())
+    .sort((a, b) => b[1].amount - a[1].amount)
+    .slice(0, 6);
+  const bills: CustomBill[] = topBills.map(([, b], idx) => ({
+    id: `ofx-bill-${idx + 1}`,
+    label: b.label,
+    amount: Math.round(b.amount),
+    day: b.day,
+  }));
+  const dailyHistory = aggregateDailyHistory(rows, new Set(topBills.map(([key]) => key)));
+  const transactions: ImportedTransaction[] = sampleEntries
+    .map((e, idx) => ({
+      id: `import-ofx-${idx}-${e.id}`,
+      date: e.date,
+      description: e.desc,
+      category: e.type === "entrada" ? "Entrada do extrato" : "Saída do extrato",
+      payment: e.reconciledAcquirer ? "Maquininha" : "Conta bancária",
+      amount: e.type === "entrada" ? e.amount : -e.amount,
+      origin: "extrato" as const,
+    }))
+    .sort((a, b) => b.date.localeCompare(a.date))
+    .slice(0, MAX_IMPORTED_TRANSACTIONS);
 
   const daysSpan = Math.max(1, uniqueDates.size);
   const estimatedMonthlySales =
@@ -238,6 +267,8 @@ export function parseCustomOFX(content: string, fileName = "extrato.ofx"): OfxPa
     estimatedMonthlySales,
     coverageMode,
     bills,
+    dailyHistory,
+    transactions,
     sampleEntries: sampleEntries.slice(0, 8),
   };
 }

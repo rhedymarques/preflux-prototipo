@@ -12,7 +12,7 @@ from __future__ import annotations
 import os
 import tempfile
 import unittest
-from datetime import date
+from datetime import date, timedelta
 
 from backend.calendar_br import build_regime_bills, is_business_day, next_business_day, nth_business_day
 from backend.db import (
@@ -521,14 +521,16 @@ class TestPrefluxMvpBackend(unittest.TestCase):
 
 
     def test_client_base_date_is_validated_and_shifts_forecast_window(self) -> None:
-        """A data que o cliente trata como hoje é aceita só na janela do calendário bancário."""
+        """A data que o cliente trata como hoje é aceita quando legível e plausível."""
         from backend.app import _parse_base_date
 
         self.assertEqual(_parse_base_date("2026-11-11"), date(2026, 11, 11))
+        # O calendário bancário é calculado para qualquer ano, então não há mais janela 2025–2027.
+        self.assertEqual(_parse_base_date("2031-01-01"), date(2031, 1, 1))
         self.assertIsNone(_parse_base_date(None))
         self.assertIsNone(_parse_base_date("ontem"))
-        self.assertIsNone(_parse_base_date("2031-01-01"))
-        self.assertIsNone(_parse_base_date("2019-05-05"))
+        self.assertIsNone(_parse_base_date("1890-05-05"))
+        self.assertIsNone(_parse_base_date("2500-01-01"))
 
         state = {
             "name": "Padaria Teste", "segment": "Alimentação", "tenure": "Mais de 2 anos",
@@ -540,6 +542,227 @@ class TestPrefluxMvpBackend(unittest.TestCase):
         self.assertEqual(len(res["forecast"]), 60)
         # Sem data do cliente, permanece a data de referência das demonstrações.
         self.assertEqual(generate_mvp_forecast(state)["forecast"][0]["date"], "2026-09-15")
+
+
+    def test_structural_parity_with_frontend(self) -> None:
+        """
+        Sem extrato real o modelo não pesa na curva (mlWeight 0) e a curva central é o fluxo
+        estrutural — os mesmos valores afirmados em tests/engine.test.ts para a série local.
+        """
+        padaria = {
+            "name": "Paridade", "segment": "Alimentação", "tenure": "Mais de 2 anos",
+            "initialBalance": 20000.0, "monthlySales": 30000.0, "historyDays": 120,
+            "bills": [
+                {"id": "b1", "label": "Aluguel", "amount": 3000.0, "day": 5},
+                {"id": "b2", "label": "Fornecedor", "amount": 12000.0, "day": 10},
+            ],
+        }
+        res = generate_mvp_forecast(padaria)
+        self.assertEqual(res["model"]["observedDays"], 0)
+        self.assertEqual(res["model"]["mlWeight"], 0.0)
+        expected = {0: 20000, 1: 20531, 10: 25256, 20: 26586, 28: 18219, 45: 26930, 59: 18245}
+        for idx, value in expected.items():
+            self.assertAlmostEqual(res["forecast"][idx]["central"], value, delta=1)
+
+        mercado = {
+            "name": "Paridade", "segment": "Mercado de bairro", "tenure": "Mais de 2 anos",
+            "initialBalance": 14200.0, "monthlySales": 210000.0, "historyDays": 120,
+            "encumberedReceivablesPct": 30,
+            "bills": [
+                {"id": "b1", "label": "Aluguel", "amount": 15750.0, "day": 5},
+                {"id": "b2", "label": "Fornecedor", "amount": 21000.0, "day": 10},
+                {"id": "b3", "label": "Folha de pagamento", "amount": 15750.0, "day": 5},
+            ],
+        }
+        res_m = generate_mvp_forecast(mercado)
+        expected_m = {0: 14200, 1: 14488, 10: 24161, 20: 1144, 28: -17026, 45: 184, 59: -45079}
+        for idx, value in expected_m.items():
+            self.assertAlmostEqual(res_m["forecast"][idx]["central"], value, delta=1)
+
+        # Com extrato real, o modelo ganha peso proporcional aos dias observados.
+        history = [
+            {"date": (date(2026, 9, 15) - timedelta(days=k)).isoformat(), "inflow": 1100.0, "outflow": 900.0}
+            for k in range(1, 46)
+        ]
+        res_obs = generate_mvp_forecast(dict(padaria, dailyHistory=history))
+        self.assertEqual(res_obs["model"]["observedDays"], 45)
+        self.assertAlmostEqual(res_obs["model"]["mlWeight"], 0.8 * 45 / 90, places=3)
+
+
+    def test_calendar_any_year_and_server_reference_date(self) -> None:
+        """Feriados móveis calculados (sem tabela com validade) e data de referência do servidor."""
+        from backend.calendar_br import current_reference_date, easter_sunday, movable_holidays
+
+        self.assertEqual(
+            movable_holidays(2026),
+            frozenset({date(2026, 2, 16), date(2026, 2, 17), date(2026, 4, 3), date(2026, 6, 4)}),
+        )
+        self.assertEqual(easter_sunday(2028), date(2028, 4, 16))
+        self.assertEqual(
+            movable_holidays(2028),
+            frozenset({date(2028, 2, 28), date(2028, 2, 29), date(2028, 4, 14), date(2028, 6, 15)}),
+        )
+        self.assertFalse(is_business_day(date(2028, 4, 14)))
+        self.assertEqual(next_business_day(date(2028, 4, 14)), date(2028, 4, 17))
+        self.assertEqual(nth_business_day(2026, 11, 5), date(2026, 11, 9))
+
+        previous = os.environ.get("PREFLUX_REFERENCE_DATE")
+        try:
+            os.environ["PREFLUX_REFERENCE_DATE"] = "2026-09-15"
+            self.assertEqual(current_reference_date(), date(2026, 9, 15))
+            os.environ["PREFLUX_REFERENCE_DATE"] = "não é data"
+            self.assertIsInstance(current_reference_date(), date)
+        finally:
+            if previous is None:
+                os.environ.pop("PREFLUX_REFERENCE_DATE", None)
+            else:
+                os.environ["PREFLUX_REFERENCE_DATE"] = previous
+
+    def _ledger_scenario(self) -> dict:
+        def entry(n, kind, amount, method, when, **extra):
+            base = {
+                "id": f"custom-manual-{n}", "kind": kind, "amount": amount, "method": method,
+                "date": when, "description": f"Lançamento {n}", "category": "Vendas",
+                "installments": 1, "future": False,
+            }
+            base.update(extra)
+            return base
+
+        return {
+            "name": "Caixa Teste", "segment": "Alimentação", "tenure": "Mais de 2 anos",
+            "initialBalance": 10000.0, "monthlySales": 30000.0, "historyDays": 120,
+            "balanceDate": "2026-11-01",
+            "bills": [
+                {"id": "b1", "label": "Aluguel", "amount": 3000.0, "day": 5},
+                {"id": "b2", "label": "Fornecedor", "amount": 4000.0, "day": 10},
+                {"id": "b3", "label": "Folha de pagamento (5º dia útil)", "amount": 2500.0, "day": 8},
+            ],
+            "entries": [
+                entry(1, "in", 500, "Pix", "2026-10-30"),
+                entry(2, "in", 1200, "Crédito à vista", "2026-11-03"),
+                entry(3, "in", 900, "Crédito parcelado", "2026-11-04", installments=3),
+                entry(4, "out", 250, "Pix", "2026-11-06"),
+                entry(5, "out", 800, "Boleto", "2026-11-02", future=True, dueDate="2026-11-08"),
+                entry(6, "out", 600, "Boleto", "2026-11-02", future=True, dueDate="2026-11-20"),
+                entry(7, "in", 400, "Delivery (app)", "2026-11-09"),
+                entry(8, "in", 350, "Débito", "2026-11-10"),
+                entry(9, "out", 700, "Boleto", "2026-11-02", future=True, dueDate="2026-11-25"),
+            ],
+            "paid": [
+                {"payableId": "custom-aluguel-2026-11-05", "paidDate": "2026-11-06"},
+                {"payableId": "custom-aluguel-2026-12-07", "paidDate": "2026-11-10"},
+                {"payableId": "custom-manual-9", "paidDate": "2026-11-09"},
+            ],
+        }
+
+    def test_ledger_semantics_mirror_app(self) -> None:
+        """Mesmo cenário e mesmos valores de tests/engine.test.ts ("Paridade do caixa com o servidor")."""
+        from backend.engine import entry_arrivals, payable_slug
+
+        self.assertEqual(payable_slug("Folha de pagamento (5º dia útil)"), "folha-de-pagamento-5-dia-u-til-")
+        self.assertEqual(
+            entry_arrivals({"kind": "in", "amount": 900, "method": "Crédito parcelado", "date": "2026-11-04", "installments": 3}, "cafe"),
+            [(date(2026, 12, 4), 300.0), (date(2027, 1, 3), 300.0), (date(2027, 2, 2), 300.0)],
+        )
+        self.assertEqual(
+            entry_arrivals({"kind": "in", "amount": 400, "method": "Delivery (app)", "date": "2026-11-09"}, "cafe"),
+            [(date(2026, 11, 16), 328.0)],
+        )
+
+        state = self._ledger_scenario()
+        res = generate_mvp_forecast(state, base_date=date(2026, 11, 11))
+        # 10.000 − 3.000 (aluguel de nov.) − 3.000 (aluguel de dez. adiantado) − 250 + 350 − 700
+        self.assertAlmostEqual(res["summary"]["currentBalance"], 3400.0)
+        expected = {0: -3900, 1: -3444, 5: -1595, 9: -693, 22: 6170, 26: 5297, 40: 6925, 59: 9184}
+        for idx, value in expected.items():
+            self.assertAlmostEqual(res["forecast"][idx]["central"], value, delta=1)
+
+        # A curva-base pedida pelo app ignora lançamentos, baixas e contas vencidas.
+        base = generate_mvp_forecast(state, base_date=date(2026, 11, 11), apply_ledger=False)
+        self.assertEqual(base["forecast"][0]["central"], 10000)
+        self.assertAlmostEqual(base["summary"]["currentBalance"], 10000.0)
+
+    def test_ledger_sync_route_and_balance_date_persistence(self) -> None:
+        """PUT /api/ledger substitui o caixa manual; a data do saldo é guardada e migrada."""
+        import sqlite3
+
+        os.environ["PREFLUX_SQLITE_PATH"] = self.tmp_db.name
+        import backend.db as db_mod
+
+        db_mod.DEFAULT_DB_PATH = self.tmp_db.name
+        from backend.app import (
+            AuthCodeRequest, AuthVerifyRequest, CompanyProfileUpdate, LedgerEntryCreate,
+            LedgerSyncRequest, PaidRecordCreate, read_company, request_login_code, sync_ledger,
+            update_company, verify_login_code,
+        )
+
+        code = request_login_code(AuthCodeRequest(contact="caixa@preflux.com.br"))["devCode"]
+        session = verify_login_code(AuthVerifyRequest(contact="caixa@preflux.com.br", code=code))
+        ctx = {"company_id": session["company"]["id"], "user_id": session["user"]["id"]}
+
+        scenario = self._ledger_scenario()
+        update_company(
+            CompanyProfileUpdate(
+                name="Caixa Teste", segment="Alimentação", tenure="Mais de 2 anos",
+                initialBalance=10000.0, monthlySales=30000.0, historyDays=120,
+                balanceDate="2026-11-01", bills=scenario["bills"],
+            ),
+            ctx=ctx,
+        )
+        synced = sync_ledger(
+            LedgerSyncRequest(
+                entries=[LedgerEntryCreate(**e) for e in scenario["entries"]],
+                paid=[PaidRecordCreate(**p) for p in scenario["paid"]],
+            ),
+            baseDate="2026-11-11",
+            ctx=ctx,
+        )
+        self.assertEqual(synced["company"]["balanceDate"], "2026-11-01")
+        self.assertEqual(len(synced["company"]["entries"]), 9)
+        self.assertEqual(len(synced["company"]["paid"]), 3)
+        # A ordem enviada (mais recente primeiro) é preservada na leitura.
+        self.assertEqual(synced["company"]["entries"][0]["id"], "custom-manual-1")
+        self.assertAlmostEqual(synced["mvpForecast"]["summary"]["currentBalance"], 3400.0)
+        self.assertAlmostEqual(synced["mvpForecast"]["forecast"][59]["central"], 9184, delta=1)
+
+        # O app pede a curva-base e aplica o próprio caixa por cima.
+        base = read_company(baseDate="2026-11-11", ledger="exclude", ctx=ctx)
+        self.assertEqual(base["mvpForecast"]["forecast"][0]["central"], 10000)
+
+        # Reenviar um conjunto menor substitui o anterior (sem lançamentos-fantasma).
+        again = sync_ledger(LedgerSyncRequest(entries=[], paid=[]), baseDate="2026-11-11", ctx=ctx)
+        self.assertEqual(again["company"]["entries"], [])
+        self.assertEqual(again["company"]["paid"], [])
+
+        # Mudar só o saldo (ex.: importação de extrato) carimba a data corrente do servidor.
+        os.environ["PREFLUX_REFERENCE_DATE"] = "2026-11-20"
+        try:
+            bumped = update_company(CompanyProfileUpdate(initialBalance=12345.0), ctx=ctx)
+        finally:
+            os.environ.pop("PREFLUX_REFERENCE_DATE", None)
+        self.assertEqual(bumped["company"]["balanceDate"], "2026-11-20")
+
+        # Banco criado antes da coluna existir é migrado ao iniciar.
+        legacy = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
+        legacy.close()
+        try:
+            conn = sqlite3.connect(legacy.name)
+            conn.execute(
+                "CREATE TABLE companies (id TEXT PRIMARY KEY, owner_user_id TEXT NOT NULL, name TEXT NOT NULL, "
+                "cnpj TEXT NOT NULL DEFAULT '', segment TEXT NOT NULL DEFAULT 'x', tax_regime TEXT NOT NULL DEFAULT 'x', "
+                "tenure TEXT NOT NULL DEFAULT 'x', initial_balance REAL NOT NULL DEFAULT 0, monthly_sales REAL NOT NULL DEFAULT 0, "
+                "source TEXT NOT NULL DEFAULT 'x', coverage_mode TEXT NOT NULL DEFAULT 'x', "
+                "encumbered_receivables_pct REAL NOT NULL DEFAULT 0, history_days INTEGER NOT NULL DEFAULT 14, updated_at INTEGER NOT NULL)"
+            )
+            conn.commit()
+            conn.close()
+            init_db(legacy.name)
+            conn = sqlite3.connect(legacy.name)
+            cols = [row[1] for row in conn.execute("PRAGMA table_info(companies)").fetchall()]
+            conn.close()
+            self.assertIn("balance_date", cols)
+        finally:
+            os.unlink(legacy.name)
 
 
 if __name__ == "__main__":

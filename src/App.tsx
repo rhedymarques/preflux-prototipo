@@ -51,6 +51,9 @@ import {
   SESSION_CHANGED_EVENT,
   checkApiHealth,
   fetchServerForecast,
+  fetchServerLedger,
+  pushServerLedger,
+  realSessionToken,
   syncCompanyToBackend,
   type ServerForecast,
 } from "./lib/apiClient";
@@ -194,6 +197,49 @@ export default function App() {
     };
   }, [apiOnline, customProfile, sessionTick, realToday]);
 
+  // Caixa manual de "Meu negócio" no servidor. Ao entrar: se este dispositivo não tem lançamentos
+  // do negócio e o servidor tem, adota os do servidor; caso contrário o app é a fonte da verdade.
+  // Só depois dessa conferência as alterações passam a ser enviadas (evita apagar o servidor).
+  const hasCustomProfile = customProfile !== null;
+  const [ledgerSyncedFor, setLedgerSyncedFor] = useState<string | null>(null);
+  const ledgerRef = useRef({ entries, paid });
+  ledgerRef.current = { entries, paid };
+  useEffect(() => {
+    const token = apiOnline && hasCustomProfile ? realSessionToken() : null;
+    if (!token) {
+      setLedgerSyncedFor(null);
+      return;
+    }
+    let cancelled = false;
+    void (async () => {
+      const remote = await fetchServerLedger();
+      if (cancelled || !remote) return;
+      const local = ledgerRef.current;
+      const localIsEmpty =
+        !local.entries.some((e) => e.businessId === "custom") &&
+        !local.paid.some((p) => p.businessId === "custom");
+      if (localIsEmpty && (remote.entries.length || remote.paid.length)) {
+        setEntries((prev) => [...remote.entries, ...prev.filter((e) => e.businessId !== "custom")]);
+        setPaid((prev) => [...remote.paid, ...prev.filter((p) => p.businessId !== "custom")]);
+      }
+      setLedgerSyncedFor(token);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [apiOnline, hasCustomProfile, sessionTick]);
+  useEffect(() => {
+    if (!ledgerSyncedFor || ledgerSyncedFor !== realSessionToken()) return;
+    const id = window.setTimeout(() => {
+      void pushServerLedger(
+        entries.filter((e) => e.businessId === "custom"),
+        paid.filter((p) => p.businessId === "custom"),
+        realToday,
+      );
+    }, 800);
+    return () => window.clearTimeout(id);
+  }, [entries, paid, ledgerSyncedFor, realToday]);
+
   const custom = useMemo(
     () => (customProfile ? buildCustomBusiness(customProfile, serverForecast, realToday) : null),
     [customProfile, serverForecast, realToday],
@@ -316,8 +362,12 @@ export default function App() {
 
   const deleteEntry = (id: string) => {
     const nextEntries = entries.filter((e) => e.id !== id);
+    if (nextEntries.length === entries.length) return; // nada a remover: não anuncia o que não fez
+    // Se era uma conta a pagar já baixada, a baixa sai junto (não fica registro órfão).
+    const nextPaid = paid.filter((r) => !(r.payableId === id && r.businessId === businessId));
     setEntries(nextEntries);
-    showImpact("Lançamento removido · Previsão atualizada", nextEntries, paid);
+    if (nextPaid.length !== paid.length) setPaid(nextPaid);
+    showImpact("Lançamento removido · Previsão atualizada", nextEntries, nextPaid);
   };
 
   const markPaid = (payable: Payable) => {

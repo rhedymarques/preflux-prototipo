@@ -1,9 +1,9 @@
 import {
   FORECAST_DAYS,
-  PAYABLES_HISTORY_DAYS,
   START_DATE,
   businesses,
   isoAddDays,
+  overdueWindowStart,
   scheduledOccurrences,
   generateSeries,
   getOptionContent,
@@ -20,7 +20,7 @@ import {
 } from "../data/mockData";
 import { formatBRL, formatShortDate } from "./format";
 import { genericStatus, levelOf, summarize } from "./forecast";
-import { DAYS_PER_MONTH, resolveCostStructure, segmentPrior } from "./segmentPriors";
+import { baseDailySales, resolveCostStructure, segmentPrior } from "./segmentPriors";
 
 export const SEGMENTS = [
   "Bar e restaurante",
@@ -39,6 +39,56 @@ export interface CustomBill {
   day: number;
 }
 
+/** Total diário de um extrato importado. `outflow` não inclui as saídas que viraram contas fixas. */
+export interface DailyHistoryRow {
+  date: string;
+  inflow: number;
+  outflow: number;
+}
+
+/** Linha de um extrato ou planilha importados, exibida no Caixa como histórico real. */
+export interface ImportedTransaction {
+  id: string;
+  date: string;
+  description: string;
+  category: string;
+  payment: string;
+  /** Positivo para entrada, negativo para saída. */
+  amount: number;
+  origin: "extrato" | "planilha";
+}
+
+/** Limites do que o app guarda de uma importação (o arquivo em si nunca é guardado nem enviado). */
+export const MAX_IMPORTED_TRANSACTIONS = 600;
+export const MAX_DAILY_HISTORY_ROWS = 180;
+
+/**
+ * Agrega linhas importadas em totais diários. As saídas atribuídas às contas fixas escolhidas
+ * (`billKeys`) ficam de fora: a previsão já desconta essas contas no vencimento, e contá-las
+ * também no histórico operacional seria dupla contagem.
+ */
+export function aggregateDailyHistory(
+  rows: { date: string; amount: number; isOut: boolean; billKey?: string }[],
+  billKeys: Set<string>,
+): DailyHistoryRow[] {
+  const byDate = new Map<string, DailyHistoryRow>();
+  for (const r of rows) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(r.date)) continue;
+    const row = byDate.get(r.date) ?? { date: r.date, inflow: 0, outflow: 0 };
+    if (!r.isOut) row.inflow += r.amount;
+    else if (!(r.billKey && billKeys.has(r.billKey))) row.outflow += r.amount;
+    byDate.set(r.date, row);
+  }
+  return [...byDate.values()]
+    .sort((a, b) => a.date.localeCompare(b.date))
+    .slice(-MAX_DAILY_HISTORY_ROWS)
+    .map((r) => ({
+      date: r.date,
+      inflow: Math.round(r.inflow * 100) / 100,
+      outflow: Math.round(r.outflow * 100) / 100,
+    }));
+}
+
 export interface CustomProfile {
   name: string;
   segment: (typeof SEGMENTS)[number];
@@ -52,6 +102,13 @@ export interface CustomProfile {
   coverageMode?: "sales_only" | "full_cash";
   /** Data (ISO) em que `initialBalance` foi informado. Sem ela, vale o dia em que a curva é montada. */
   balanceDate?: string;
+  /**
+   * Totais diários do último extrato/planilha importado. É o que segue para o servidor treinar o
+   * modelo (só os agregados; as linhas do extrato não saem do dispositivo).
+   */
+  dailyHistory?: DailyHistoryRow[];
+  /** Linhas do último extrato/planilha importado, guardadas só neste dispositivo. */
+  importedTransactions?: ImportedTransaction[];
   bills: CustomBill[];
 }
 
@@ -123,7 +180,6 @@ export function buildCustomBusiness(
     profile.monthlySales && profile.monthlySales > 0
       ? profile.monthlySales
       : template.simulation.monthlySales;
-  const salesScale = monthly / template.simulation.monthlySales;
   const prior = segmentPrior(profile.segment);
   // Agenda de cartão já antecipada/comprometida reduz o que ainda entra (mesma regra do backend).
   const encumberedFactor =
@@ -133,21 +189,22 @@ export function buildCustomBusiness(
       ? profile.initialBalance
       : baseCfg.start;
 
-  // O ritmo (dias da semana, início de mês mais fraco) vem do negócio parecido; o nível é
-  // normalizado para que um mês de vendas previstas some o faturamento informado.
-  const weekdayAvg = baseCfg.weekday.reduce((sum, w) => sum + w, 0) / baseCfg.weekday.length;
-  const dipAvg = (12 * baseCfg.monthStartDip + (DAYS_PER_MONTH - 12)) / DAYS_PER_MONTH;
+  // Mesmas premissas e mesma conta do motor do servidor (shared/segment_priors.json): sem extrato
+  // real, as duas curvas centrais coincidem. Por isso a linha central não leva ruído aleatório —
+  // a incerteza aparece só na faixa.
   const totalBills = bills.reduce((sum, b) => sum + b.amount, 0);
   const costs = resolveCostStructure(monthly, prior, totalBills);
 
   const params = {
     ...baseCfg,
     start: startBalance,
-    dailySales: Math.round((monthly / DAYS_PER_MONTH / weekdayAvg / dipAvg) * encumberedFactor),
-    dailyCost: Math.round(costs.dailyCost),
+    weekday: prior.weekday,
+    monthStartDip: prior.monthStartDip,
+    dailySales: baseDailySales(monthly, prior) * encumberedFactor,
+    dailyCost: costs.dailyCost,
     // 0,16 calibra a largura da faixa local com a que o Monte Carlo do servidor produz.
     sigma: Math.round(monthly * prior.sigmaRatio * 0.16 * sigmaByTenure[profile.tenure]),
-    noise: Math.round(baseCfg.noise * salesScale),
+    noise: 0,
     bankingCalendar: { cardShare: prior.cardShare },
     scheduled: bills.map((b) => ({
       label: b.label,
@@ -157,18 +214,16 @@ export function buildCustomBusiness(
   };
   // O saldo informado vale para `balanceDate`. Contas da agenda que venceram desde então e ainda
   // não foram baixadas seguem a convenção das demonstrações: aparecem como atrasadas no Caixa e a
-  // previsão considera que saem hoje. Só entram as que o Caixa lista (últimos 14 dias).
+  // previsão considera que saem hoje (até 90 dias para trás, como no backend).
   const balanceDate =
     profile.balanceDate && profile.balanceDate <= today ? profile.balanceDate : today;
-  const overdueFrom =
-    balanceDate > isoAddDays(today, -PAYABLES_HISTORY_DAYS)
-      ? balanceDate
-      : isoAddDays(today, -PAYABLES_HISTORY_DAYS);
+  const overdueFrom = overdueWindowStart(balanceDate, today);
   const overdueTotal =
-    balanceDate < today
-      ? scheduledOccurrences(params.scheduled, overdueFrom, isoAddDays(today, -1), true)
-          .filter((o) => o.date < today)
-          .reduce((sum, o) => sum - o.amount, 0)
+    overdueFrom < today
+      ? scheduledOccurrences(params.scheduled, overdueFrom, isoAddDays(today, -1), true).reduce(
+          (sum, o) => sum - o.amount,
+          0,
+        )
       : 0;
   params.start = startBalance - overdueTotal;
 

@@ -552,3 +552,174 @@ test("Negócio personalizado: o saldo de hoje é exatamente o saldo informado", 
   const stale = buildCustomBusiness({ ...profile, balanceDate: "2026-11-01" }, null, "2026-11-11");
   assert.equal(stale.data.currentBalance, 4800);
 });
+
+test("Paridade com o motor do servidor: sem extrato real, a série local dá a mesma curva central", () => {
+  // Os valores abaixo são os mesmos afirmados em backend/tests (test_structural_parity_with_frontend).
+  // Se um lado mudar a conta sem o outro, um dos dois testes quebra.
+  const near = (actual: number, expected: number) =>
+    assert.ok(Math.abs(actual - expected) <= 1, `esperado ${expected}, obtido ${actual}`);
+
+  const padaria = buildCustomBusiness({
+    name: "Paridade",
+    segment: "Alimentação",
+    tenure: "Mais de 2 anos",
+    source: "manual" as never,
+    bills: [
+      { id: "b1", label: "Aluguel", amount: 3000, day: 5 },
+      { id: "b2", label: "Fornecedor", amount: 12000, day: 10 },
+    ],
+    initialBalance: 20000,
+    monthlySales: 30000,
+  }).business.forecast;
+  const expectedPadaria: [number, number][] = [
+    [0, 20000], [1, 20531], [10, 25256], [20, 26586], [28, 18219], [45, 26930], [59, 18245],
+  ];
+  expectedPadaria.forEach(([i, v]) => near(padaria[i].central, v));
+
+  // Margem estreita, contas grandes e agenda de cartão parcialmente comprometida.
+  const mercado = buildCustomBusiness({
+    name: "Paridade",
+    segment: "Mercado de bairro",
+    tenure: "Mais de 2 anos",
+    source: "manual" as never,
+    bills: [
+      { id: "b1", label: "Aluguel", amount: 15750, day: 5 },
+      { id: "b2", label: "Fornecedor", amount: 21000, day: 10 },
+      { id: "b3", label: "Folha de pagamento", amount: 15750, day: 5 },
+    ],
+    initialBalance: 14200,
+    monthlySales: 210000,
+    encumberedReceivablesPct: 30,
+  }).business.forecast;
+  const expectedMercado: [number, number][] = [
+    [0, 14200], [1, 14488], [10, 24161], [20, 1144], [28, -17026], [45, 184], [59, -45079],
+  ];
+  expectedMercado.forEach(([i, v]) => near(mercado[i].central, v));
+});
+
+test("Paridade do caixa com o servidor: saldo datado, prazos por forma de pagamento, vencidas e baixas", () => {
+  // Mesmo cenário e mesmos valores de backend/tests (test_ledger_semantics_mirror_app).
+  const today = "2026-11-11";
+  const { business, data } = buildCustomBusiness(
+    {
+      name: "Caixa Teste",
+      segment: "Alimentação",
+      tenure: "Mais de 2 anos",
+      source: "manual" as never,
+      initialBalance: 10000,
+      monthlySales: 30000,
+      balanceDate: "2026-11-01",
+      bills: [
+        { id: "b1", label: "Aluguel", amount: 3000, day: 5 },
+        { id: "b2", label: "Fornecedor", amount: 4000, day: 10 },
+        { id: "b3", label: "Folha de pagamento (5º dia útil)", amount: 2500, day: 8 },
+      ],
+    },
+    null,
+    today,
+  );
+  const mk = (
+    n: number, kind: "in" | "out", amount: number, payment: string, date: string,
+    extra: Partial<LedgerEntry> = {},
+  ): LedgerEntry => ({
+    id: `custom-manual-${n}`, businessId: "custom", kind, amount, date, payment,
+    description: `Lançamento ${n}`, category: "Vendas", installments: 1, future: false, ...extra,
+  });
+  const entries: LedgerEntry[] = [
+    mk(1, "in", 500, "Pix", "2026-10-30"), // anterior ao saldo informado: já está nele
+    mk(2, "in", 1200, "Crédito à vista", "2026-11-03"), // entra em D+30
+    mk(3, "in", 900, "Crédito parcelado", "2026-11-04", { installments: 3 }),
+    mk(4, "out", 250, "Pix", "2026-11-06"),
+    mk(5, "out", 800, "Boleto", "2026-11-02", { future: true, dueDate: "2026-11-08" }), // vencido
+    mk(6, "out", 600, "Boleto", "2026-11-02", { future: true, dueDate: "2026-11-20" }),
+    mk(7, "in", 400, "Delivery (app)", "2026-11-09"), // D+7, líquido de 18%
+    mk(8, "in", 350, "Débito", "2026-11-10"), // D+1 = hoje
+    mk(9, "out", 700, "Boleto", "2026-11-02", { future: true, dueDate: "2026-11-25" }), // pago antes
+  ];
+  const paid: PaidRecord[] = [
+    { payableId: "custom-aluguel-2026-11-05", businessId: "custom", paidDate: "2026-11-06" },
+    { payableId: "custom-aluguel-2026-12-07", businessId: "custom", paidDate: "2026-11-10" },
+    { payableId: "custom-manual-9", businessId: "custom", paidDate: "2026-11-09" },
+  ];
+  const out = applyLedger(business, data, entries, paid);
+
+  // 10.000 − 3.000 (aluguel de nov.) − 3.000 (aluguel de dez. adiantado) − 250 + 350 − 700
+  assert.equal(out.data.currentBalance, 3400);
+  const expected: [number, number][] = [
+    [0, -3900], [1, -3444], [5, -1595], [9, -693], [22, 6170], [26, 5297], [40, 6925], [59, 9184],
+  ];
+  expected.forEach(([i, v]) =>
+    assert.ok(
+      Math.abs(out.business.forecast[i].central - v) <= 1,
+      `dia ${i}: esperado ${v}, obtido ${out.business.forecast[i].central}`,
+    ),
+  );
+
+  // Folha no 5º dia útil: 02/11 é feriado, então em novembro de 2026 cai em 09/11 (e não no dia 8).
+  const open = out.data.payables.filter((p) => p.status !== "paid");
+  const folha = open.find((p) => p.description.startsWith("Folha"))!;
+  assert.equal(folha.dueDate, "2026-11-09");
+  assert.equal(folha.status, "overdue");
+  assert.equal(open.find((p) => p.id === "custom-fornecedor-2026-11-10")?.status, "overdue");
+});
+
+test("Calendário bancário: feriados móveis calculados para qualquer ano", async () => {
+  const { isBusinessDayISO, movableHolidaysISO, nextBusinessDayISO, fifthBusinessDayOfMonth } =
+    await import("../src/lib/brazilCalendar.ts");
+  // Reproduz a tabela antiga (2025–2027)…
+  assert.deepEqual([...movableHolidaysISO(2026)].sort(), ["2026-02-16", "2026-02-17", "2026-04-03", "2026-06-04"]);
+  assert.deepEqual([...movableHolidaysISO(2025)].sort(), ["2025-03-03", "2025-03-04", "2025-04-18", "2025-06-19"]);
+  // …e continua valendo depois dela: Páscoa de 2028 é 16/04.
+  assert.deepEqual([...movableHolidaysISO(2028)].sort(), ["2028-02-28", "2028-02-29", "2028-04-14", "2028-06-15"]);
+  assert.equal(isBusinessDayISO("2028-04-14"), false);
+  assert.equal(nextBusinessDayISO("2028-04-14"), "2028-04-17");
+  assert.equal(fifthBusinessDayOfMonth(2026, 11), 9);
+});
+
+test("Sincronização do caixa: o formato do servidor vira lançamentos e baixas do app", async () => {
+  const { parseServerLedger } = await import("../src/lib/apiClient.ts");
+  const parsed = parseServerLedger({
+    entries: [
+      { id: "custom-manual-1", kind: "in", amount: 900, method: "Crédito parcelado", description: "Venda",
+        category: "Vendas", date: "2026-11-04", future: false, dueDate: null, installments: 3, reconciledAcquirer: false },
+      { id: "custom-manual-2", kind: "out", amount: 600, method: "Boleto", description: "Boleto",
+        category: "Fornecedor", date: "2026-11-02", future: true, dueDate: "2026-11-20", installments: 1 },
+      // Liquidação conciliada de extrato: fica só no servidor.
+      { id: "ofx-1", kind: "in", amount: 1500, method: "Pix", description: "CIELO", category: "Vendas",
+        date: "2026-11-05", future: false, installments: 1, reconciledAcquirer: true },
+      // Linhas inválidas são descartadas, não quebram a leitura.
+      { id: "ruim", kind: "in", amount: 0, method: "Pix", date: "2026-11-05" },
+      { kind: "in", amount: 10, date: "2026-11-05" },
+    ],
+    paid: [{ payableId: "custom-aluguel-2026-11-05", businessId: "custom", paidDate: "2026-11-06" }, { payableId: 3 }],
+  });
+  assert.ok(parsed);
+  assert.deepEqual(parsed.entries.map((e) => e.id), ["custom-manual-1", "custom-manual-2"]);
+  assert.equal(parsed.entries[0].payment, "Crédito parcelado");
+  assert.equal(parsed.entries[0].installments, 3);
+  assert.equal(parsed.entries[0].businessId, "custom");
+  assert.equal(parsed.entries[0].dueDate, undefined);
+  assert.equal(parsed.entries[1].dueDate, "2026-11-20");
+  assert.equal(parsed.entries[1].future, true);
+  assert.deepEqual(parsed.paid, [
+    { payableId: "custom-aluguel-2026-11-05", businessId: "custom", paidDate: "2026-11-06" },
+  ]);
+  assert.equal(parseServerLedger(null), null);
+  assert.equal(parseServerLedger({ entries: "x" }), null);
+
+  // Ida e volta: o que o app envia e o servidor devolve produz o mesmo efeito no caixa.
+  const { business, data } = buildCustomBusiness(
+    { name: "T", segment: "Alimentação", tenure: "Mais de 2 anos", source: "manual" as never, bills: [],
+      initialBalance: 5000, monthlySales: 30000 },
+    null,
+    "2026-11-11",
+  );
+  const viaServer = applyLedger(business, data, parsed.entries, parsed.paid);
+  const shift = (i: number) => viaServer.business.forecast[i].central - business.forecast[i].central;
+  // Venda de 900 em 3x: parcelas de 300 em 04/12, 03/01 e 02/02 (a última fora dos 60 dias).
+  // Boleto de 600 vence em 20/11.
+  assert.equal(shift(8), 0); // 19/11: nada ainda
+  assert.equal(shift(9), -600); // 20/11: sai o boleto
+  assert.equal(shift(23), -300); // 04/12: primeira parcela
+  assert.equal(shift(59), 0); // 09/01: duas parcelas recebidas compensam o boleto
+});

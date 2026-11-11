@@ -1,4 +1,10 @@
-import type { CustomBill } from "./customBusiness";
+import {
+  MAX_IMPORTED_TRANSACTIONS,
+  aggregateDailyHistory,
+  type CustomBill,
+  type DailyHistoryRow,
+  type ImportedTransaction,
+} from "./customBusiness";
 import { parseBRL } from "./format";
 
 export interface CsvParseResult {
@@ -11,6 +17,10 @@ export interface CsvParseResult {
   totalOutflow: number;
   estimatedMonthlySales: number;
   bills: CustomBill[];
+  /** Totais diários (sem as saídas que viraram contas fixas), para o modelo do servidor. */
+  dailyHistory: DailyHistoryRow[];
+  /** Linhas com data reconhecida, mais recentes primeiro, para exibir no Caixa. */
+  transactions: ImportedTransaction[];
   sampleEntries: Array<{
     date: string;
     desc: string;
@@ -50,6 +60,14 @@ export function parseNumericValue(raw: string): number {
 /**
  * Extrai o dia do mês (1 a 31) a partir de formatos como YYYY-MM-DD, DD/MM/YYYY ou apenas número.
  */
+/** Converte "YYYY-MM-DD" ou "DD/MM/YYYY" em ISO; devolve `null` se a data não for reconhecida. */
+export function toISODate(raw: string): string | null {
+  const clean = raw.trim();
+  if (/^\d{4}-\d{2}-\d{2}/.test(clean)) return clean.slice(0, 10);
+  const br = clean.match(/^(\d{2})\/(\d{2})\/(\d{4})/);
+  return br ? `${br[3]}-${br[2]}-${br[1]}` : null;
+}
+
 function extractDay(raw: string): number {
   const clean = raw.trim();
   if (/^\d{4}-\d{2}-\d{2}$/.test(clean)) {
@@ -80,6 +98,8 @@ export function parseCustomCSV(text: string, fileName = "planilha.csv"): CsvPars
       totalOutflow: 0,
       estimatedMonthlySales: 0,
       bills: [],
+      dailyHistory: [],
+      transactions: [],
       sampleEntries: [],
     };
   }
@@ -100,6 +120,8 @@ export function parseCustomCSV(text: string, fileName = "planilha.csv"): CsvPars
       totalOutflow: 0,
       estimatedMonthlySales: 0,
       bills: [],
+      dailyHistory: [],
+      transactions: [],
       sampleEntries: [],
     };
   }
@@ -144,6 +166,10 @@ export function parseCustomCSV(text: string, fileName = "planilha.csv"): CsvPars
   let descIdx = headerCells.findIndex((h) => ["descricao", "desc", "historico", "label", "titulo"].includes(h));
   let typeIdx = headerCells.findIndex((h) => ["tipo", "type", "natureza", "dc", "operacao"].includes(h));
   let amountIdx = headerCells.findIndex((h) => ["valor", "valor_brl", "amount", "total", "saldo"].includes(h));
+  const categoryIdx = headerCells.findIndex((h) => ["categoria", "category", "grupo"].includes(h));
+  const methodIdx = headerCells.findIndex((h) =>
+    ["forma", "forma_pagamento", "formadepagamento", "pagamento", "metodo", "meio"].includes(h),
+  );
 
   let startRow = 1;
   // Se não encontrou cabeçalho conhecido, tenta assumir ordem padrão se a primeira linha tiver números
@@ -168,6 +194,8 @@ export function parseCustomCSV(text: string, fileName = "planilha.csv"): CsvPars
   let validRows = 0;
   const billsMap = new Map<string, { label: string; amount: number; day: number }>();
   const sampleEntries: CsvParseResult["sampleEntries"] = [];
+  const rows: { date: string; amount: number; isOut: boolean; billKey?: string }[] = [];
+  const transactions: ImportedTransaction[] = [];
 
   for (let i = startRow; i < lines.length; i++) {
     const cells = splitRow(lines[i]);
@@ -192,6 +220,7 @@ export function parseCustomCSV(text: string, fileName = "planilha.csv"): CsvPars
 
     const entryType: "entrada" | "saida" = isOutflow ? "saida" : "entrada";
 
+    let billKey: string | undefined;
     if (entryType === "entrada") {
       totalInflow += amount;
     } else {
@@ -199,12 +228,29 @@ export function parseCustomCSV(text: string, fileName = "planilha.csv"): CsvPars
       const day = extractDay(rawDate);
       const cleanDesc = rawDesc.replace(/^Conta:\s*/i, "").slice(0, 32);
       const key = `${cleanDesc}-${day}`;
+      billKey = key;
       const existing = billsMap.get(key);
       if (existing) {
         existing.amount += amount;
       } else {
         billsMap.set(key, { label: cleanDesc, amount, day });
       }
+    }
+
+    const isoDate = toISODate(rawDate);
+    if (isoDate) {
+      rows.push({ date: isoDate, amount, isOut: entryType === "saida", billKey });
+      transactions.push({
+        id: `import-csv-${i}`,
+        date: isoDate,
+        description: rawDesc,
+        category:
+          (categoryIdx >= 0 && cells[categoryIdx]) ||
+          (entryType === "entrada" ? "Entrada da planilha" : "Saída da planilha"),
+        payment: (methodIdx >= 0 && cells[methodIdx]) || "Planilha",
+        amount: entryType === "entrada" ? amount : -amount,
+        origin: "planilha",
+      });
     }
 
     validRows++;
@@ -229,20 +275,24 @@ export function parseCustomCSV(text: string, fileName = "planilha.csv"): CsvPars
       totalOutflow: 0,
       estimatedMonthlySales: 0,
       bills: [],
+      dailyHistory: [],
+      transactions: [],
       sampleEntries: [],
     };
   }
 
   // Gera lista ordenada de contas a pagar (máximo 6 para o onboarding)
-  const sortedBills: CustomBill[] = Array.from(billsMap.values())
-    .sort((a, b) => b.amount - a.amount)
-    .slice(0, 6)
-    .map((b, idx) => ({
-      id: `csv-bill-${idx + 1}`,
-      label: b.label,
-      amount: Math.round(b.amount),
-      day: b.day,
-    }));
+  const topBills = Array.from(billsMap.entries())
+    .sort((a, b) => b[1].amount - a[1].amount)
+    .slice(0, 6);
+  const sortedBills: CustomBill[] = topBills.map(([, b], idx) => ({
+    id: `csv-bill-${idx + 1}`,
+    label: b.label,
+    amount: Math.round(b.amount),
+    day: b.day,
+  }));
+  const dailyHistory = aggregateDailyHistory(rows, new Set(topBills.map(([key]) => key)));
+  transactions.sort((a, b) => b.date.localeCompare(a.date));
 
   // Se houve entradas, estima o faturamento mensal (se foram poucos dias, escala para ~30 dias)
   const estimatedMonthlySales =
@@ -261,6 +311,8 @@ export function parseCustomCSV(text: string, fileName = "planilha.csv"): CsvPars
     totalOutflow: Math.round(totalOutflow),
     estimatedMonthlySales,
     bills: sortedBills,
+    dailyHistory,
+    transactions: transactions.slice(0, MAX_IMPORTED_TRANSACTIONS),
     sampleEntries,
   };
 }

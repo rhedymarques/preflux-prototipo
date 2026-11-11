@@ -74,6 +74,15 @@ export function Onboarding({
     initialProfile?.taxRegime ?? "Simples Nacional",
   );
 
+  // Resultado da última importação: totais diários (para o modelo) e linhas (para o Caixa).
+  const [imported, setImported] = useState<
+    Pick<CustomProfile, "dailyHistory" | "importedTransactions" | "historyDays">
+  >({
+    dailyHistory: initialProfile?.dailyHistory,
+    importedTransactions: initialProfile?.importedTransactions,
+    historyDays: initialProfile?.historyDays,
+  });
+
   const applyCsvText = (text: string, fileName: string) => {
     setCsvError(null);
     const res = parseCustomCSV(text, fileName);
@@ -81,6 +90,11 @@ export function Onboarding({
       setCsvError(res.error || "Erro ao processar o arquivo CSV.");
       return;
     }
+    setImported({
+      dailyHistory: res.dailyHistory,
+      importedTransactions: res.transactions,
+      historyDays: Math.max(14, res.dailyHistory.length),
+    });
     setSampleFileLoaded(
       `${fileName} (${res.validRows} linhas · ${res.bills.length} contas identificadas)`,
     );
@@ -114,6 +128,11 @@ export function Onboarding({
     setSampleFileLoaded(
       `Extrato ${fileName} (Banco ${res.bankId} · ${res.validRows} lançamentos · ${res.bills.length} compromissos${dedupNote})`,
     );
+    setImported({
+      dailyHistory: res.dailyHistory,
+      importedTransactions: res.transactions,
+      historyDays: Math.max(14, res.historyDaysObserved),
+    });
     if (res.ledgerBalance !== null) {
       setInitialBalanceText(formatBRL(res.ledgerBalance).replace("R$ ", ""));
     }
@@ -188,9 +207,10 @@ export function Onboarding({
       initialBalance: parseBRL(initialBalanceText),
       monthlySales: Math.max(1000, parseBRL(monthlySalesText)),
       coverageMode: parsedBills.length > 0 ? "full_cash" : "sales_only",
+      ...imported,
       bills: parsedBills,
     }),
-    [name, segment, tenure, taxRegime, source, initialBalanceText, monthlySalesText, parsedBills],
+    [name, segment, tenure, taxRegime, source, initialBalanceText, monthlySalesText, parsedBills, imported],
   );
 
   const handleSegmentChange = (nextSeg: CustomProfile["segment"]) => {
