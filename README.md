@@ -38,7 +38,9 @@ Protótipo acadêmico de alta fidelidade (**UFSCar Labs · Inovathon**) da **Pre
    - Simulação de conexões (*Maquininha A*, *Banco · Open Finance*, *App de Delivery* e *Planilha CSV*).
    - Exportação real da previsão de 60 dias em `.csv` e restauração completa dos dados iniciais da demonstração.
 
----
+7. **Modo Desktop com Atalhos de Teclado**:
+   - Em janelas com 1024px ou mais o app abre em tela cheia, com barra lateral, tabela de contas a pagar e gráfico ampliado.
+   - Atalhos (fora de campos de texto): `N` novo lançamento · `V` venda · `C` conta a pagar · `1`–`4` Início / Previsão / Vendas / Caixa · `H` alterna 30/60 dias · `←` `→` e `T` navegam os dias no Caixa · `P` relatório PDF · `,` Perfil · `Esc` fecha janelas · `?` mostra a lista completa.
 
 ---
 
@@ -91,7 +93,7 @@ Todos os comandos abaixo foram verificados e devem rodar com código `0`:
 # Verificar tipagem TypeScript
 pnpm typecheck
 
-# Executar testes automatizados do frontend, motor e Relatório Executivo PDF (12 testes)
+# Executar testes automatizados do frontend, motor, Relatório Executivo PDF e atalhos (13 testes)
 pnpm test
 
 # Executar testes automatizados do backend FastAPI (9 suítes: FEBRABAN, OFX, Auth RLS, Walk-Forward + Monte Carlo 2000, LLM Zero-PII/Guardrails, Alertas WhatsApp e Aferição D+15)

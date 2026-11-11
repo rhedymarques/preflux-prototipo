@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   Bell,
   CheckCircle2,
@@ -57,6 +57,7 @@ interface DesktopLayoutProps {
   payables: Payable[];
   activeOptionOverlays?: OptionId[];
   customProfile?: CustomProfile | null;
+  onOpenShortcuts?: () => void;
   children: ReactNode;
 }
 
@@ -116,9 +117,35 @@ export function DesktopLayout({
   payables,
   activeOptionOverlays = [],
   customProfile = null,
+  onOpenShortcuts,
   children,
 }: DesktopLayoutProps) {
   const [businessMenuOpen, setBusinessMenuOpen] = useState(false);
+  const businessMenuRef = useRef<HTMLDivElement>(null);
+  const notifRef = useRef<HTMLDivElement>(null);
+
+  // Menus suspensos fecham com Esc ou com um clique fora deles.
+  useEffect(() => {
+    if (!businessMenuOpen && !notifOpen) return;
+    const onPointer = (e: PointerEvent) => {
+      const target = e.target as Node;
+      if (businessMenuOpen && !businessMenuRef.current?.contains(target))
+        setBusinessMenuOpen(false);
+      if (notifOpen && !notifRef.current?.contains(target)) onToggleNotif();
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && businessMenuOpen) {
+        e.preventDefault();
+        setBusinessMenuOpen(false);
+      }
+    };
+    document.addEventListener("pointerdown", onPointer);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("pointerdown", onPointer);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [businessMenuOpen, notifOpen, onToggleNotif]);
 
   // Contas a pagar abertas
   const pendingBillsCount = payables.filter((p) => p.status === "today" || p.status === "overdue")
@@ -128,12 +155,12 @@ export function DesktopLayout({
   const minDateStr = formatShortDate(summary.min.date);
 
   const getPageTitle = () => {
-    if (onboarding) return "Assistente de Configuração do Negócio";
-    if (profileOpen) return "Perfil, Parâmetros e Conexões do Negócio";
+    if (onboarding) return "Configuração do Negócio";
+    if (profileOpen) return "Configurações & Perfil";
     if (currentTab === "inicio") return `Visão Geral · ${business.name}`;
-    if (currentTab === "preflux") return "Previsão Inteligente de Caixa (30 a 60 dias)";
-    if (currentTab === "vendas") return "Vendas, Prazos de Recebimento e Canais";
-    if (currentTab === "caixa") return "Caixa Diário, Lançamentos e Contas a Pagar";
+    if (currentTab === "preflux") return "Previsão de Caixa";
+    if (currentTab === "vendas") return "Vendas & Recebíveis";
+    if (currentTab === "caixa") return "Caixa Diário & Contas";
     return business.name;
   };
 
@@ -147,7 +174,7 @@ export function DesktopLayout({
   };
 
   return (
-    <div className="flex min-h-screen bg-canvas font-sans text-ink">
+    <div className="pf-desktop flex min-h-screen bg-canvas font-sans text-ink">
       {/* 1. SIDEBAR DESKTOP */}
       <aside className="sticky top-0 flex h-screen w-64 shrink-0 flex-col border-r border-line bg-white shadow-sm xl:w-72">
         {/* Topo da barra lateral com marca Preflux */}
@@ -168,7 +195,7 @@ export function DesktopLayout({
         </div>
 
         {/* Seletor de negócio no menu */}
-        <div className="relative border-b border-line p-3">
+        <div ref={businessMenuRef} className="relative border-b border-line p-3">
           <button
             type="button"
             onClick={() => setBusinessMenuOpen((v) => !v)}
@@ -278,7 +305,7 @@ export function DesktopLayout({
                   <div className="min-w-0">
                     <p className="truncate text-xs font-semibold leading-tight">{item.label}</p>
                     <p
-                      className={`truncate text-[10px] leading-tight ${
+                      className={`truncate text-[11px] leading-tight ${
                         active ? "text-white/80" : "text-muted"
                       }`}
                     >
@@ -321,7 +348,7 @@ export function DesktopLayout({
             <div className="min-w-0 flex-1">
               <p className="truncate text-xs font-semibold leading-tight">Configurações & Perfil</p>
               <p
-                className={`truncate text-[10px] leading-tight ${
+                className={`truncate text-[11px] leading-tight ${
                   profileOpen && !onboarding ? "text-white/80" : "text-muted"
                 }`}
               >
@@ -347,7 +374,7 @@ export function DesktopLayout({
             <div className="min-w-0 flex-1">
               <p className="truncate text-xs font-semibold leading-tight">Conexão Bancária</p>
               <p
-                className={`truncate text-[10px] leading-tight ${
+                className={`truncate text-[11px] leading-tight ${
                   onboarding ? "text-white/80" : "text-muted"
                 }`}
               >
@@ -369,6 +396,9 @@ export function DesktopLayout({
           >
             <Plus className="size-4" />
             Novo Lançamento
+            <kbd className="ml-1 rounded border border-white/40 px-1.5 text-[10px] font-semibold leading-4 text-white/90">
+              N
+            </kbd>
           </button>
 
           <button
@@ -378,6 +408,9 @@ export function DesktopLayout({
           >
             <FileText className="size-4 text-primary" />
             Relatório PDF Executivo
+            <kbd className="ml-1 rounded border border-line-strong px-1.5 text-[10px] font-semibold leading-4 text-muted">
+              P
+            </kbd>
           </button>
         </div>
 
@@ -407,6 +440,19 @@ export function DesktopLayout({
             )}
           </div>
 
+          {onOpenShortcuts && (
+            <button
+              type="button"
+              onClick={onOpenShortcuts}
+              className="mt-2 flex w-full items-center justify-between rounded-lg px-2 py-1.5 text-[11px] font-semibold text-muted transition hover:bg-surface-2 hover:text-ink"
+            >
+              <span>Atalhos de teclado</span>
+              <kbd className="rounded border border-line-strong px-1.5 text-[10px] font-semibold leading-4">
+                ?
+              </kbd>
+            </button>
+          )}
+
           <p className="mt-2 text-[10px] leading-snug text-muted">
             UFSCar Labs · Rhédy Marques & equipe
           </p>
@@ -417,17 +463,17 @@ export function DesktopLayout({
       <div className="flex min-w-0 flex-1 flex-col">
         {/* Barra de Cabeçalho Superior Desktop */}
         <header className="sticky top-0 z-30 flex h-16 shrink-0 items-center justify-between border-b border-line bg-white/90 px-6 backdrop-blur lg:px-8">
-          <div className="flex items-center gap-3">
-            <h1 className="text-lg font-bold text-ink">{getPageTitle()}</h1>
-            <span className="hidden items-center gap-1 rounded-full bg-surface-2 px-2.5 py-1 text-xs font-medium text-muted sm:inline-flex">
+          <div className="flex min-w-0 items-center gap-3">
+            <h1 className="truncate text-lg font-bold text-ink">{getPageTitle()}</h1>
+            <span className="hidden shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-surface-2 px-2.5 py-1 text-xs font-medium text-muted xl:inline-flex">
               <span className="size-1.5 rounded-full bg-primary" />
               {business.segment}
             </span>
           </div>
 
-          <div className="flex items-center gap-3">
+          <div className="flex shrink-0 items-center gap-3">
             {/* Indicador de Saúde do Caixa */}
-            <div className="hidden items-center gap-2 rounded-full border border-line bg-surface px-3 py-1.5 text-xs md:flex">
+            <div className="hidden items-center gap-2 whitespace-nowrap rounded-full border border-line bg-surface px-3 py-1.5 text-xs md:flex">
               <span className="text-muted">Status do Caixa:</span>
               <span
                 className={`font-semibold ${
@@ -448,7 +494,7 @@ export function DesktopLayout({
             <button
               type="button"
               onClick={onToggleViewMode}
-              className="flex items-center gap-1.5 rounded-full border border-line-strong bg-white px-3 py-1.5 text-xs font-semibold text-ink shadow-sm hover:border-primary hover:text-primary transition"
+              className="flex items-center gap-1.5 whitespace-nowrap rounded-full border border-line-strong bg-white px-3 py-1.5 text-xs font-semibold text-ink shadow-sm hover:border-primary hover:text-primary transition"
               title="Ver protótipo na moldura de celular"
             >
               <Smartphone className="size-3.5 text-accent" />
@@ -456,7 +502,7 @@ export function DesktopLayout({
             </button>
 
             {/* Botão de Notificações */}
-            <div className="relative">
+            <div ref={notifRef} className="relative">
               <button
                 type="button"
                 onClick={onToggleNotif}
@@ -519,7 +565,7 @@ export function DesktopLayout({
         </header>
 
         {/* Conteúdo Renderizado da Tela Atual */}
-        <main className="flex-1 overflow-y-auto px-6 py-6 lg:px-10 lg:py-8">
+        <main className="flex-1 px-6 py-6 lg:px-10 lg:py-8">
           <div className="mx-auto w-full max-w-7xl">{children}</div>
         </main>
       </div>

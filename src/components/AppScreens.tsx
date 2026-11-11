@@ -43,6 +43,7 @@ import {
   parseBRL,
 } from "../lib/format";
 import { paymentTerms, pendingFromWeek } from "../lib/receivables";
+import { isTypingTarget } from "../lib/hotkeys";
 import { summarize } from "../lib/forecast";
 import {
   IN_CATEGORIES,
@@ -399,7 +400,7 @@ export function SalesScreen({
   const periodFactor = Math.max(0.5, total / Math.max(baseDayTotal, 1));
 
   return (
-    <div className="relative space-y-4 px-4 pb-24 pt-5 md:space-y-6 md:px-0">
+    <div className="relative space-y-4 px-4 pb-24 pt-5 md:space-y-6 md:px-0 lg:pb-8">
       <header className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <div>
           <Eyebrow>Vendas</Eyebrow>
@@ -503,7 +504,7 @@ export function SalesScreen({
               })}
             </div>
             <p className="mt-2 text-[11px] text-muted">
-              Toque ou passe o mouse em uma coluna para inspecionar o total do dia.
+              Passe o mouse ou toque em uma coluna para inspecionar o total do dia.
             </p>
           </Card>
 
@@ -613,7 +614,7 @@ export function SalesScreen({
       <SyntheticFooter />
       <button
         onClick={onRegister}
-        className="sticky bottom-4 ml-auto flex h-12 items-center gap-2 rounded-full bg-primary px-5 text-sm font-semibold text-white shadow-lg hover:bg-primary-strong transition"
+        className="sticky bottom-4 ml-auto flex h-12 items-center gap-2 rounded-full bg-primary px-5 text-sm font-semibold text-white shadow-lg hover:bg-primary-strong transition lg:hidden"
       >
         <Plus className="size-5" aria-hidden /> Registrar venda
       </button>
@@ -643,6 +644,7 @@ export function CashScreen({
   onUnmarkPaid,
   openRequest,
   preset,
+  onOpenHandled,
 }: SharedProps & {
   onSave: (draft: LedgerDraft) => void;
   onMarkPaid: (payable: Payable) => void;
@@ -650,6 +652,8 @@ export function CashScreen({
   onUnmarkPaid?: (payableId: string) => void;
   openRequest: number;
   preset: EntryPreset;
+  /** Avisa que o pedido de abertura foi atendido, para não reabrir a janela ao voltar à aba. */
+  onOpenHandled?: () => void;
 }) {
   const [sheet, setSheet] = useState(false);
   const [sheetPreset, setSheetPreset] = useState<EntryPreset>("entry");
@@ -660,6 +664,7 @@ export function CashScreen({
     if (openRequest === 0) return;
     setSheetPreset(preset);
     setSheet(true);
+    onOpenHandled?.();
     // Abre apenas quando um atalho faz um novo pedido.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [openRequest]);
@@ -679,9 +684,71 @@ export function CashScreen({
           .sort((a, b) => (b.paidDate ?? b.dueDate).localeCompare(a.paidDate ?? a.dueDate))
       : data.payables.filter((p) => p.status !== "paid");
   const isToday = date === START_DATE;
+  const openTotal = data.payables
+    .filter((p) => p.status !== "paid")
+    .reduce((sum, p) => sum + p.amount, 0);
+  const listTotal = payables.reduce((sum, p) => sum + p.amount, 0);
+
+  // Teclado: ← → percorrem os dias e T volta para hoje (fora de campos e de janelas abertas).
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented) return;
+      if (isTypingTarget(e.target) || document.querySelector('[role="dialog"]')) return;
+      // O gráfico e os grupos de opções usam as setas quando estão em foco.
+      const el = e.target as HTMLElement | null;
+      if (el?.closest?.('svg[role="img"], [role="radiogroup"], [role="tablist"]')) return;
+      if (e.key === "ArrowLeft") setDate((d) => (d > firstDay ? isoAddDays(d, -1) : d));
+      else if (e.key === "ArrowRight") setDate((d) => (d < lastDay ? isoAddDays(d, 1) : d));
+      else if (e.key.toLowerCase() === "t") setDate(START_DATE);
+      else return;
+      e.preventDefault();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [firstDay, lastDay]);
+
+  const payableActions = (p: Payable, compact: boolean) => {
+    const isManual = p.id.includes("-manual-");
+    const size = compact ? "h-8 px-3" : "min-h-11 px-4";
+    return (
+      <>
+        {p.status !== "paid" && (
+          <button
+            type="button"
+            onClick={() => onMarkPaid(p)}
+            aria-label={compact ? `Marcar ${p.description} como paga` : undefined}
+            className={`${size} whitespace-nowrap rounded-full border border-primary/30 text-xs font-semibold text-primary hover:bg-surface-2 transition`}
+          >
+            {compact ? "Pagar" : "Marcar como paga"}
+          </button>
+        )}
+        {p.status === "paid" && onUnmarkPaid && (
+          <button
+            type="button"
+            onClick={() => onUnmarkPaid(p.id)}
+            className={`inline-flex ${size} items-center gap-1.5 whitespace-nowrap rounded-full border border-line text-xs font-semibold text-muted hover:bg-surface-2 hover:text-ink transition`}
+          >
+            <RotateCcw className="size-3.5" aria-hidden />
+            Desfazer{compact ? "" : " pagamento"}
+          </button>
+        )}
+        {isManual && onDeleteEntry && (
+          <button
+            type="button"
+            onClick={() => onDeleteEntry(p.id)}
+            aria-label={`Excluir ${p.description}`}
+            className={`inline-flex ${compact ? "size-8 justify-center" : "min-h-11 px-3.5"} items-center gap-1.5 rounded-full border border-risk/25 text-xs font-semibold text-risk hover:bg-risk-soft transition`}
+          >
+            <Trash2 className="size-3.5" aria-hidden />
+            {!compact && "Excluir"}
+          </button>
+        )}
+      </>
+    );
+  };
 
   return (
-    <div className="relative space-y-4 px-4 pb-24 pt-5 md:space-y-6 md:px-0">
+    <div className="relative space-y-4 px-4 pb-24 pt-5 md:space-y-6 md:px-0 lg:pb-8">
       <header className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <div>
           <Eyebrow>Caixa diário</Eyebrow>
@@ -706,7 +773,10 @@ export function CashScreen({
           <p className="text-sm font-semibold text-ink">
             {isToday ? "Hoje" : formatDayLabel(date)}
           </p>
-          <p className="text-xs text-muted">{formatLongDate(date)}</p>
+          <p className="text-xs text-muted">
+            {formatLongDate(date)}
+            <span className="hidden lg:inline"> · use ← → para trocar de dia</span>
+          </p>
         </div>
         <button
           type="button"
@@ -736,7 +806,7 @@ export function CashScreen({
 
       {/* Grid de 2 colunas no desktop */}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-12 lg:gap-6">
-        <div className="space-y-4 lg:col-span-7">
+        <div className="space-y-4 lg:col-span-5">
           <section aria-labelledby="lancamentos-title">
             <div className="flex items-end justify-between">
               <div>
@@ -788,10 +858,20 @@ export function CashScreen({
           </section>
         </div>
 
-        <div className="space-y-4 lg:col-span-5">
+        <div className="space-y-4 lg:col-span-7">
           <Card labelledBy="contas-title">
-            <Eyebrow>Contas a pagar</Eyebrow>
-            <SectionTitle id="contas-title">Organize seus vencimentos</SectionTitle>
+            <div className="flex items-end justify-between gap-3">
+              <div>
+                <Eyebrow>Contas a pagar</Eyebrow>
+                <SectionTitle id="contas-title">Organize seus vencimentos</SectionTitle>
+              </div>
+              <p className="hidden text-right text-xs text-muted lg:block">
+                Em aberto
+                <span className="block text-base font-bold tabular-nums text-ink">
+                  {formatBRL(openTotal)}
+                </span>
+              </p>
+            </div>
             <div className="mt-3 grid grid-cols-2 rounded-full bg-surface-2 p-1" role="tablist">
               {(
                 [
@@ -811,58 +891,86 @@ export function CashScreen({
                 </button>
               ))}
             </div>
-            <ul className="mt-2 divide-y divide-line">
-              {payables.map((p) => {
-                const isManual = p.id.includes("-manual-");
-                return (
-                  <li key={p.id} className="py-3">
-                    <div className="flex justify-between gap-3">
-                      <div className="min-w-0">
-                        <p className="truncate text-sm font-semibold text-ink">{p.description}</p>
-                        <p className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-muted">
-                          {p.status === "paid" && p.paidDate
-                            ? `Paga em ${dateBR(p.paidDate)}`
-                            : `Vence em ${dateBR(p.dueDate)}`}
+            {/* Celular: lista em cartões */}
+            <ul className="mt-2 divide-y divide-line xl:hidden">
+              {payables.map((p) => (
+                <li key={p.id} className="py-3">
+                  <div className="flex justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-semibold text-ink">{p.description}</p>
+                      <p className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-muted">
+                        {p.status === "paid" && p.paidDate
+                          ? `Paga em ${dateBR(p.paidDate)}`
+                          : `Vence em ${dateBR(p.dueDate)}`}
+                        <StatusPill status={p.status} />
+                      </p>
+                    </div>
+                    <p className="text-sm font-semibold tabular-nums">{formatBRL(p.amount)}</p>
+                  </div>
+                  <div className="mt-2 flex flex-wrap items-center gap-2">
+                    {payableActions(p, false)}
+                  </div>
+                </li>
+              ))}
+            </ul>
+            {/* Desktop: tabela densa com total */}
+            {payables.length > 0 && (
+              <table className="mt-3 hidden w-full table-fixed border-collapse text-sm xl:table">
+                <thead>
+                  <tr className="border-b border-line-strong text-left text-[11px] uppercase tracking-wider text-muted">
+                    <th scope="col" className="w-[92px] py-2 pr-3 font-semibold">
+                      {payableTab === "paid" ? "Paga em" : "Vencimento"}
+                    </th>
+                    <th scope="col" className="py-2 pr-3 font-semibold">
+                      Conta e situação
+                    </th>
+                    <th scope="col" className="w-[118px] py-2 pr-3 text-right font-semibold">
+                      Valor
+                    </th>
+                    <th scope="col" className="w-[136px] py-2 text-right font-semibold">
+                      <span className="sr-only">Ações</span>
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {payables.map((p) => (
+                    <tr key={p.id} className="border-b border-line transition hover:bg-surface">
+                      <td className="whitespace-nowrap py-2.5 pr-3 tabular-nums text-muted">
+                        {dateBR(p.status === "paid" && p.paidDate ? p.paidDate : p.dueDate)}
+                      </td>
+                      <td className="py-2.5 pr-3">
+                        <p className="truncate font-semibold text-ink" title={p.description}>
+                          {p.description}
+                        </p>
+                        <p className="mt-1">
                           <StatusPill status={p.status} />
                         </p>
-                      </div>
-                      <p className="text-sm font-semibold tabular-nums">{formatBRL(p.amount)}</p>
-                    </div>
-                    <div className="mt-2 flex flex-wrap items-center gap-2">
-                      {p.status !== "paid" && (
-                        <button
-                          type="button"
-                          onClick={() => onMarkPaid(p)}
-                          className="min-h-11 rounded-full border border-primary/30 px-4 text-xs font-semibold text-primary hover:bg-surface-2 transition"
-                        >
-                          Marcar como paga
-                        </button>
-                      )}
-                      {p.status === "paid" && onUnmarkPaid && (
-                        <button
-                          type="button"
-                          onClick={() => onUnmarkPaid(p.id)}
-                          className="inline-flex min-h-11 items-center gap-1.5 rounded-full border border-line px-3.5 text-xs font-semibold text-muted hover:bg-surface-2 hover:text-ink transition"
-                        >
-                          <RotateCcw className="size-3.5" aria-hidden />
-                          Desfazer pagamento
-                        </button>
-                      )}
-                      {isManual && onDeleteEntry && (
-                        <button
-                          type="button"
-                          onClick={() => onDeleteEntry(p.id)}
-                          className="inline-flex min-h-11 items-center gap-1.5 rounded-full border border-risk/25 px-3.5 text-xs font-semibold text-risk hover:bg-risk-soft transition"
-                        >
-                          <Trash2 className="size-3.5" aria-hidden />
-                          Excluir
-                        </button>
-                      )}
-                    </div>
-                  </li>
-                );
-              })}
-            </ul>
+                      </td>
+                      <td className="whitespace-nowrap py-2.5 pr-3 text-right font-semibold tabular-nums text-ink">
+                        {formatBRL(p.amount)}
+                      </td>
+                      <td className="py-2.5">
+                        <div className="flex items-center justify-end gap-1.5">
+                          {payableActions(p, true)}
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+                <tfoot>
+                  <tr>
+                    <td colSpan={2} className="py-3 pr-3 text-xs font-semibold text-muted">
+                      {payables.length} {payables.length === 1 ? "conta" : "contas"} ·{" "}
+                      {payableTab === "paid" ? "total pago" : "total em aberto"}
+                    </td>
+                    <td className="whitespace-nowrap py-3 pr-3 text-right text-sm font-bold tabular-nums text-ink">
+                      {formatBRL(listTotal)}
+                    </td>
+                    <td />
+                  </tr>
+                </tfoot>
+              </table>
+            )}
             {!payables.length && (
               <p className="py-6 text-center text-sm text-muted">Nenhuma conta nesta lista.</p>
             )}
@@ -878,13 +986,13 @@ export function CashScreen({
           setSheet(true);
         }}
         aria-label="Novo lançamento"
-        className="sticky bottom-4 ml-auto grid size-14 place-items-center rounded-full bg-primary text-white shadow-lg hover:bg-primary-strong transition"
+        className="sticky bottom-4 ml-auto grid size-14 place-items-center rounded-full bg-primary text-white shadow-lg hover:bg-primary-strong transition lg:hidden"
       >
         <Plus className="size-6" aria-hidden />
       </button>
       {sheet && (
         <NewEntry
-          key={`${openRequest}-${sheetPreset}`}
+          key={sheetPreset}
           preset={sheetPreset}
           templateId={business.templateId}
           onClose={() => setSheet(false)}
@@ -909,10 +1017,10 @@ function DayTotal({
   tone: "ok" | "risk" | "ink";
 }) {
   return (
-    <div className="rounded-2xl bg-white p-3 shadow-card">
-      <dt className="text-[10px] text-muted">{label}</dt>
+    <div className="rounded-2xl bg-white p-3 shadow-card lg:p-4">
+      <dt className="text-[10px] text-muted lg:text-xs">{label}</dt>
       <dd
-        className={`mt-1 text-xs font-bold tabular-nums ${tone === "ok" ? "text-ok" : tone === "risk" ? "text-risk" : value < 0 ? "text-risk" : "text-ink"}`}
+        className={`mt-1 text-xs font-bold tabular-nums lg:text-xl ${tone === "ok" ? "text-ok" : tone === "risk" ? "text-risk" : value < 0 ? "text-risk" : "text-ink"}`}
       >
         {tone === "ink" ? signed(value) : formatBRL(value)}
       </dd>
@@ -992,6 +1100,16 @@ function NewEntry({
   const [dueDate, setDueDate] = useState(isoAddDays(START_DATE, 7));
   const [error, setError] = useState("");
 
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      onClose();
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [onClose]);
+
   const switchKind = (next: EntryKind) => {
     setKind(next);
     setCategory(next === "in" ? IN_CATEGORIES[0] : OUT_CATEGORIES[0]);
@@ -1038,6 +1156,9 @@ function NewEntry({
       role="dialog"
       aria-modal="true"
       aria-labelledby="novo-title"
+      onPointerDown={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
     >
       <form
         onSubmit={submit}
@@ -1051,8 +1172,9 @@ function NewEntry({
           <button
             type="button"
             onClick={onClose}
-            className="grid size-11 place-items-center rounded-full bg-surface-2"
-            aria-label="Fechar"
+            className="grid size-11 place-items-center rounded-full bg-surface-2 hover:bg-surface-3"
+            aria-label="Fechar (Esc)"
+            title="Fechar (Esc)"
           >
             <X className="size-5" aria-hidden />
           </button>

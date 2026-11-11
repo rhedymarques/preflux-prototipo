@@ -1,6 +1,6 @@
 # Handoff Técnico Completo — `preflux-prototipo`
 
-> **Última atualização:** Sessão de polimento pós-Figma Make (Prompt 4 + melhorias de motor, UX, persistência e testes automatizados).
+> **Última atualização:** Sessão de ergonomia do Modo Desktop (seção 3.7): atalhos de teclado, correções do gráfico, tabela de contas a pagar e janelas modais.
 > **Instrução para o próximo agente:** Leia este documento junto com [`AGENTS.md`](AGENTS.md), [`README.md`](README.md) e [`GUIA_DO_GRUPO.md`](GUIA_DO_GRUPO.md) antes de modificar o código.
 
 ---
@@ -129,6 +129,30 @@
    - Preferência salva em `localStorage` (`preflux-view-mode`).
    - Botão de alternância presente tanto na sidebar/topbar do Desktop quanto na moldura do smartphone e no `BrandPanel`.
 
+### 3.7. Ergonomia do Modo Desktop e Atalhos de Teclado
+Sessão motivada pelo uso do app em computador por um avaliador externo. Tudo abaixo foi verificado em navegador (Chromium) a 1280×720, 1366×768 e 1920×1080.
+
+1. **Atalhos de teclado globais ([`src/lib/hotkeys.ts`](src/lib/hotkeys.ts) + `App.tsx`)**:
+   - `N` novo lançamento · `V` registrar venda · `C` registrar conta a pagar · `1`–`4` Início / Previsão / Vendas / Caixa · `H` alterna 30/60 dias (na Previsão) · `P` relatório PDF · `,` Perfil · `?` painel de atalhos · `Esc` fecha janela, menu, aviso ou volta do detalhe da medida.
+   - No Caixa diário: `←` `→` trocam o dia e `T` volta para hoje (`AppScreens.tsx`).
+   - Os atalhos são ignorados com Ctrl/Cmd/Alt, enquanto o foco está em campo de texto/seleção, durante o onboarding e com uma janela modal aberta. `resolveHotkey` e `isTypingTarget` são funções puras cobertas por teste.
+   - A barra lateral mostra as teclas (`N`, `P`, `?`) e abre o painel "Atalhos de teclado".
+2. **Gráfico de previsão (`ForecastChart.tsx`)**:
+   - **Correção**: o rótulo negativo do eixo Y ("−R$ 10 mil") tinha o sinal cortado pela margem esquerda e era lido como positivo. Margem ampliada (62px compacto / 78px largo).
+   - Nova prop `expand`: a partir de 720px de largura o gráfico principal cresce (300–420px de altura), usa textos de 12px e marcações semanais no eixo X. Os gráficos pequenos dos simuladores não mudam.
+   - Removido o rótulo "R$ 0" duplicado à direita, que sobrepunha o fim da curva.
+3. **Caixa diário no desktop (`AppScreens.tsx`)**:
+   - Contas a pagar viram **tabela densa** a partir de `xl` (vencimento, conta + situação, valor, ação "Pagar"/"Desfazer"/excluir) com total em aberto no cabeçalho e no rodapé. Abaixo de `xl` e no celular permanece a lista em cartões.
+   - Proporção das colunas invertida para 5/7 (movimentações / contas), totais do dia maiores e botões flutuantes "+" ocultos no desktop (a barra lateral já tem "Novo Lançamento").
+   - **Correção**: ao voltar para a aba Caixa depois de usar qualquer atalho de lançamento, a janela "Novo lançamento" reabria sozinha (o pedido `cashOpenRequest` nunca era consumido). Agora `onOpenHandled` zera o pedido.
+   - Janela "Novo lançamento" fecha com `Esc` e com clique fora.
+4. **Shell desktop (`DesktopLayout.tsx`, `App.tsx`, `index.css`)**:
+   - **Correção**: trocar de aba não voltava a rolagem ao topo no desktop (o `scrollRef` só existe na moldura de celular). Agora usa `window.scrollTo`; a restauração de rolagem ao voltar do detalhe da medida também funciona.
+   - **Correção**: o fundo escurecido das janelas modais cobria só a coluna de conteúdo (transform residual da animação `.view-in`), deixando barra lateral e topo clicáveis. Resolvido com `animation-fill-mode: backwards` em `.pf-desktop .view-in`.
+   - **Correção**: as variantes `md:`/`lg:`/`xl:` foram redefinidas em `index.css` (`@custom-variant`) para **não** valerem dentro de `.pf-phone`. Antes, o "Modo Celular" aberto em monitor largo herdava as grades de desktop espremidas em 390px.
+   - Títulos da barra superior encurtados e sem quebra de linha a 1366px; menu de empresas e aviso de notificação fecham com clique fora (e o menu com `Esc`); âncoras (`#previsao`, `#sugestao`) com `scroll-margin-top` para não ficarem sob a barra fixa.
+5. **Convenções criadas** (manter ao evoluir): classe `.pf-desktop` na raiz do `DesktopLayout` e `.pf-phone` no `<main>` da moldura de celular; qualquer nova janela modal deve usar `role="dialog"` (é assim que os atalhos globais sabem que devem ficar inativos).
+
 ---
 
 ## 4. Como Visualizar e Verificar o Projeto
@@ -143,7 +167,7 @@ Todos os comandos abaixo devem passar com código de saída `0`:
 
 ```bash
 pnpm typecheck      # Verifica tipos TypeScript (tsc --noEmit)
-pnpm test           # Executa os 12 testes automatizados do frontend/motor/PDF (tests/engine.test.ts)
+pnpm test           # Executa os 13 testes automatizados do frontend/motor/PDF/atalhos (tests/engine.test.ts)
 pnpm test:api       # Executa os 9 testes automatizados do backend FastAPI (backend/tests/test_mvp_backend.py)
 pnpm build          # Compila o bundle de produção em dist/ via Vite 8 (base: './')
 pnpm build:single   # Executa vite build + scripts/build-single.mjs gerando preflux_app.html
@@ -152,6 +176,13 @@ pnpm build:single   # Executa vite build + scripts/build-single.mjs gerando pref
 ---
 
 ## 5. O Que Continua Pendente / Próximos Passos (Fase 5 — Operação Externa e Piloto)
+
+0. **Pendências de produto observadas na sessão 3.7 (não implementadas)**:
+   - A curva exibida no app vem de `src/data/mockData.ts` + deslocamentos do `applyLedger`. `fetchServerForecastMeta` (`apiClient.ts`) não é chamado por nenhum componente: o motor Walk-Forward + Monte Carlo do backend ainda **não alimenta o gráfico**.
+   - "Hoje" é fixo em `START_DATE = 2026-09-15`; para uso diário real é preciso ancorar na data corrente.
+   - Na Previsão (desktop) o gráfico principal sai da tela enquanto se mexe nos simuladores da coluna direita; avaliar gráfico fixo (sticky) ou página mais curta.
+   - Caixa diário ainda navega um dia por vez; faltam visão por período, busca e ordenação nas movimentações.
+   - O onboarding tem 5 passos na interface (README/HANDOFF ainda descrevem 3). O docstring de `backend/forecasting.py` cita baseline "lag-7" e este documento cita "média móvel de 28 dias" — conferir qual vale.
 
 1. **Configuração de Chaves Reais de Produção (Infraestrutura Externa)**:
    - Executar [`backend/schema_postgres_supabase.sql`](backend/schema_postgres_supabase.sql) em uma instância gerenciada do Supabase e definir as variáveis de ambiente `GEMINI_API_KEY` (ou `OPENAI_API_KEY`), `WHATSAPP_API_URL`, `WHATSAPP_API_TOKEN` e `PREFLUX_CRON_SECRET` no servidor de produção (as integrações HTTP foram validadas com transporte simulado em testes automatizados, pois não há chaves externas neste ambiente).

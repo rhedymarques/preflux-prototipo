@@ -28,6 +28,33 @@
   --shadow-card: 0 1px 2px rgb(16 41 58 / 0.04), 0 10px 24px -16px rgb(8 80 130 / 0.22);
 }
 
+/*
+ * Os layouts de várias colunas (md:, lg:, xl:) valem apenas fora da moldura de celular.
+ * Sem isto, o "Modo Celular" aberto em um monitor largo herdaria as grades de desktop
+ * espremidas em 390px, porque as media queries olham a janela e não a moldura.
+ */
+@custom-variant md {
+  @media (width >= 48rem) {
+    &:not(:where(.pf-phone *)) {
+      @slot;
+    }
+  }
+}
+@custom-variant lg {
+  @media (width >= 64rem) {
+    &:not(:where(.pf-phone *)) {
+      @slot;
+    }
+  }
+}
+@custom-variant xl {
+  @media (width >= 80rem) {
+    &:not(:where(.pf-phone *)) {
+      @slot;
+    }
+  }
+}
+
 @layer base {
   html,
   body {
@@ -45,6 +72,15 @@
 
   button {
     cursor: pointer;
+  }
+
+  /* Âncoras (#previsao, #sugestao…) não ficam escondidas sob a barra superior fixa do desktop. */
+  .pf-desktop [id] {
+    scroll-margin-top: 5.5rem;
+  }
+
+  kbd {
+    font-family: inherit;
   }
 }
 
@@ -127,6 +163,14 @@
 }
 .view-in {
   animation: view-in 0.28s ease-out both;
+}
+/*
+ * No desktop a animação não fica "presa" ao elemento depois de terminar: um transform
+ * residual faria as janelas modais (position: fixed) cobrirem só a coluna de conteúdo,
+ * deixando a barra lateral e o topo clicáveis por trás do fundo escurecido.
+ */
+.pf-desktop .view-in {
+  animation-fill-mode: backwards;
 }
 .pop-in {
   animation: pop-in 0.16s ease-out both;
