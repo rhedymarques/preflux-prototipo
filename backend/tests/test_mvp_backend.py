@@ -818,5 +818,46 @@ class TestPrefluxMvpBackend(unittest.TestCase):
         self.assertEqual(again["mvpForecast"]["model"]["observedDays"], 1)
 
 
+    def test_merchant_margin_and_fixed_costs_overrides(self) -> None:
+        """Mesmos valores de tests/engine.test.ts ("Margem e despesas fixas informadas pelo lojista")."""
+        base = {
+            "name": "Margem", "segment": "Alimentação", "tenure": "Mais de 2 anos",
+            "initialBalance": 20000.0, "monthlySales": 30000.0, "historyDays": 120,
+            "bills": [{"id": "b1", "label": "Aluguel", "amount": 3000.0, "day": 5}],
+        }
+        cases = [
+            ({}, [20245, 20862, 25360], "saudavel"),
+            ({"grossMarginPct": 35.0}, [20116, 18296, 17791], "margem"),
+            ({"fixedCostsComplete": True}, [20531, 26586, 42245], "saudavel"),
+            ({"grossMarginPct": 35.0, "fixedCostsComplete": True}, [20403, 24020, 34676], "saudavel"),
+        ]
+        for extra, expected, cause in cases:
+            res = generate_mvp_forecast(dict(base, **extra))
+            for idx, value in zip((1, 20, 59), expected):
+                self.assertAlmostEqual(res["forecast"][idx]["central"], value, delta=1, msg=str(extra))
+            self.assertEqual(res["diagnosis"]["cause"], cause, msg=str(extra))
+        locked = generate_mvp_forecast(dict(base, grossMarginPct=22.0))
+        self.assertTrue(locked["diagnosis"]["marginLocked"])
+
+        # Persistência: salva, devolve e `None` volta à premissa do segmento.
+        os.environ["PREFLUX_SQLITE_PATH"] = self.tmp_db.name
+        import backend.db as db_mod
+
+        db_mod.DEFAULT_DB_PATH = self.tmp_db.name
+        from backend.app import AuthCodeRequest, AuthVerifyRequest, CompanyProfileUpdate, request_login_code, update_company, verify_login_code
+
+        code = request_login_code(AuthCodeRequest(contact="margem@preflux.com.br"))["devCode"]
+        session = verify_login_code(AuthVerifyRequest(contact="margem@preflux.com.br", code=code))
+        ctx = {"company_id": session["company"]["id"], "user_id": session["user"]["id"]}
+        saved = update_company(CompanyProfileUpdate(grossMarginPct=35.0, fixedCostsComplete=True), ctx=ctx)
+        self.assertEqual(saved["company"]["grossMarginPct"], 35.0)
+        self.assertTrue(saved["company"]["fixedCostsComplete"])
+        kept = update_company(CompanyProfileUpdate(name="Outro nome"), ctx=ctx)
+        self.assertEqual(kept["company"]["grossMarginPct"], 35.0)
+        cleared = update_company(CompanyProfileUpdate(grossMarginPct=None, fixedCostsComplete=False), ctx=ctx)
+        self.assertIsNone(cleared["company"]["grossMarginPct"])
+        self.assertFalse(cleared["company"]["fixedCostsComplete"])
+
+
 if __name__ == "__main__":
     unittest.main()

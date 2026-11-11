@@ -795,3 +795,33 @@ test("Importação de extrato: totais diários sem as contas fixas e linhas reai
   assert.equal(withImport.data.currentBalance, plain.data.currentBalance);
   assert.deepEqual(withImport.business.forecast, plain.business.forecast);
 });
+
+test("Margem e despesas fixas informadas pelo lojista: mesmos valores do servidor", () => {
+  // Mesmos valores de backend/tests (test_merchant_margin_and_fixed_costs_overrides).
+  const base = {
+    name: "Margem",
+    segment: "Alimentação" as const,
+    tenure: "Mais de 2 anos" as const,
+    source: "manual" as never,
+    bills: [{ id: "b1", label: "Aluguel", amount: 3000, day: 5 }],
+    initialBalance: 20000,
+    monthlySales: 30000,
+  };
+  const pick = (p: object) => {
+    const f = buildCustomBusiness({ ...base, ...p }).business.forecast;
+    return [1, 20, 59].map((i) => f[i].central);
+  };
+  const near = (actual: number[], expected: number[]) =>
+    actual.forEach((v, k) => assert.ok(Math.abs(v - expected[k]) <= 1, `esperado ${expected[k]}, obtido ${v}`));
+
+  near(pick({}), [20245, 20862, 25360]); // premissas do segmento
+  near(pick({ grossMarginPct: 35 }), [20116, 18296, 17791]); // margem menor que a típica (48%)
+  near(pick({ fixedCostsComplete: true }), [20531, 26586, 42245]); // sem despesas estimadas além das contas
+  near(pick({ grossMarginPct: 35, fixedCostsComplete: true }), [20403, 24020, 34676]);
+
+  // Margem curta informada bloqueia promoção, como no diagnóstico do servidor.
+  const curta = buildCustomBusiness({ ...base, grossMarginPct: 22 }).business;
+  assert.equal(curta.promotion.status, "blocked");
+  assert.match(curta.promotion.blockedReason ?? "", /22%/);
+  assert.equal(buildCustomBusiness(base).business.promotion.status, "possible");
+});
