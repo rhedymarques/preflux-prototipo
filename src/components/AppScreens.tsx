@@ -61,6 +61,7 @@ import {
   DiagnosisBadge,
   Eyebrow,
   SectionTitle,
+  SimulatedHistoryNotice,
   StaleBalanceNotice,
   StatusBadge,
   SyntheticFooter,
@@ -418,6 +419,8 @@ export function SalesScreen({
           <BusinessSelect value={business.id} onChange={onBusinessChange} />
         </div>
       </header>
+
+      <SimulatedHistoryNotice custom={business.custom} what="Vendas e produtos" />
 
       <div
         className="grid grid-cols-3 gap-1 rounded-full bg-surface-3/70 p-1"
@@ -832,6 +835,8 @@ export function CashScreen({
           Voltar para hoje
         </button>
       )}
+
+      <SimulatedHistoryNotice custom={business.custom} what="Vendas e movimentações" />
 
       {/* Desktop: período, busca e ordenação das movimentações */}
       <div className="hidden flex-wrap items-center gap-3 lg:flex">

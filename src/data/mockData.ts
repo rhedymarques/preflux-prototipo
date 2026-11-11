@@ -964,6 +964,8 @@ export function makeOperationalData(input: {
   seed: number;
   /** "Hoje" do negócio; por padrão, a data de referência das demonstrações. */
   today?: string;
+  /** Saldo de hoje informado pelo usuário (negócio personalizado). */
+  currentBalance?: number;
   /**
    * Data do saldo informado (negócio personalizado). Contas da agenda vencidas desde então e ainda
    * não baixadas aparecem como atrasadas, em vez de serem dadas como pagas.
@@ -1027,7 +1029,9 @@ export function makeOperationalData(input: {
   const pendingTotal = payables
     .filter((p) => p.status === "overdue" || p.status === "today")
     .reduce((sum, p) => sum + p.amount, 0);
-  const currentBalance = forecast[0].central + pendingTotal;
+  // Nas demonstrações o saldo de hoje é derivado da curva; no negócio personalizado é exatamente
+  // o saldo que o usuário informou.
+  const currentBalance = input.currentBalance ?? forecast[0].central + pendingTotal;
 
   const transactions: CashTransaction[] = [];
   for (let k = -13; k <= 0; k++) {

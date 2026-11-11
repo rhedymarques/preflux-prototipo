@@ -194,3 +194,19 @@ export function StaleBalanceNotice({
     </p>
   );
 }
+
+/**
+ * No negócio personalizado só saldo, contas e lançamentos vêm do usuário; vendas e movimentações
+ * do histórico são simuladas a partir do faturamento informado. O aviso evita que sejam lidas
+ * como dados reais do negócio.
+ */
+export function SimulatedHistoryNotice({ custom, what }: { custom?: boolean; what: string }) {
+  if (!custom) return null;
+  return (
+    <p className="rounded-xl border border-line-strong bg-surface-2 px-3 py-2 text-[13px] leading-snug text-ink">
+      <strong>{what} de exemplo.</strong> São simuladas a partir do faturamento que você informou,
+      para mostrar como a tela funciona. Do seu negócio, o app usa o saldo, as contas cadastradas e
+      os lançamentos marcados como <em>manual</em>.
+    </p>
+  );
+}

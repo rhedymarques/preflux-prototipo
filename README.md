@@ -94,7 +94,7 @@ Todos os comandos abaixo foram verificados e devem rodar com código `0`:
 # Verificar tipagem TypeScript
 pnpm typecheck
 
-# Executar testes automatizados do frontend, motor, Relatório Executivo PDF, atalhos, curva do servidor, premissas compartilhadas, calendário bancário e data real (17 testes)
+# Executar testes automatizados do frontend, motor, Relatório Executivo PDF, atalhos, curva do servidor, premissas compartilhadas, calendário bancário e data real (18 testes)
 pnpm test
 
 # Executar testes automatizados do backend FastAPI (11 suítes: data do cliente validada, premissas de custo compartilhadas com o frontend, FEBRABAN, OFX, Auth RLS, Walk-Forward + Monte Carlo 2000, LLM Zero-PII/Guardrails, Alertas WhatsApp e Aferição D+15)

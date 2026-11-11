@@ -198,7 +198,8 @@ Decisões tomadas sem o dono do produto presente (padrões conservadores, fácei
    - Contas da agenda vencidas entre `balanceDate` e hoje aparecem como **atrasadas** (antes eram dadas como pagas) e seguem a convenção das demonstrações: a previsão já considera a saída e o saldo de hoje só cai quando a conta é baixada. A baixa continua valendo nos dias seguintes.
 4. **Servidor**: `GET /api/company?baseDate=YYYY-MM-DD` projeta a partir da data do cliente (aceita só 2025–2027, janela do calendário bancário; fora disso usa a referência). `isUsableForecast(points, today)` rejeita curva de outra data.
 5. **Interface**: a barra lateral mostra "Data real · hoje = DD/MM/AAAA" no negócio personalizado e "Dados sintéticos · hoje = 15/09/2026" nas demonstrações; `StaleBalanceNotice` (Início e Previsão) avisa quando o saldo tem 7+ dias; Caixa, novo lançamento e baixas usam a data do negócio.
-6. **Verificado em navegador** com a API local: onboarding → gráfico começa em 11/11/2026 (data do ambiente), Caixa em "Hoje, 11 de novembro", lançamento novo datado de hoje, curva do servidor na mesma data; com `balanceDate` 10 dias atrás aparecem o aviso e as contas de 05/11 e 10/11 como atrasadas; Bar do Léo inalterado.
+6. **Histórico simulado sinalizado**: `SimulatedHistoryNotice` (Vendas e Caixa diário) avisa, no negócio personalizado, que vendas, produtos e movimentações do histórico são exemplos simulados a partir do faturamento informado — só saldo, contas e lançamentos `manual` são do usuário. Essas movimentações de exemplo não entram no saldo.
+7. **Verificado em navegador** com a API local: onboarding → gráfico começa em 11/11/2026 (data do ambiente), Caixa em "Hoje, 11 de novembro", lançamento novo datado de hoje, curva do servidor na mesma data; com `balanceDate` 10 dias atrás aparecem o aviso e as contas de 05/11 e 10/11 como atrasadas; Bar do Léo inalterado.
 
 ---
 
@@ -214,7 +215,7 @@ Todos os comandos abaixo devem passar com código de saída `0`:
 
 ```bash
 pnpm typecheck      # Verifica tipos TypeScript (tsc --noEmit)
-pnpm test           # Executa os 17 testes automatizados do frontend/motor/PDF/atalhos/curva do servidor/premissas/calendário bancário/data real (tests/engine.test.ts)
+pnpm test           # Executa os 18 testes automatizados do frontend/motor/PDF/atalhos/curva do servidor/premissas/calendário bancário/data real (tests/engine.test.ts)
 pnpm test:api       # Executa os 11 testes automatizados do backend FastAPI (backend/tests/test_mvp_backend.py)
 pnpm build          # Compila o bundle de produção em dist/ via Vite 8 (base: './')
 pnpm build:single   # Executa vite build + scripts/build-single.mjs gerando preflux_app.html
