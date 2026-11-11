@@ -76,6 +76,8 @@ def init_db(db_path: Optional[str] = None) -> None:
                 encumbered_receivables_pct REAL NOT NULL DEFAULT 0.0,
                 history_days INTEGER NOT NULL DEFAULT 14,
                 balance_date TEXT,
+                gross_margin_pct REAL,
+                fixed_costs_complete INTEGER NOT NULL DEFAULT 0,
                 updated_at INTEGER NOT NULL
             );
 
@@ -152,6 +154,12 @@ def init_db(db_path: Optional[str] = None) -> None:
         columns = {row["name"] for row in conn.execute("PRAGMA table_info(companies)").fetchall()}
         if "balance_date" not in columns:
             conn.execute("ALTER TABLE companies ADD COLUMN balance_date TEXT")
+        if "gross_margin_pct" not in columns:
+            conn.execute("ALTER TABLE companies ADD COLUMN gross_margin_pct REAL")
+        if "fixed_costs_complete" not in columns:
+            conn.execute(
+                "ALTER TABLE companies ADD COLUMN fixed_costs_complete INTEGER NOT NULL DEFAULT 0"
+            )
     conn.close()
 
 
@@ -374,6 +382,9 @@ def get_company_state(company_id: str, user_id: str, db_path: Optional[str] = No
         "historyDays": comp["history_days"],
         # Data em que `initialBalance` foi informado; lançamentos anteriores já estão nesse saldo.
         "balanceDate": comp["balance_date"],
+        # Margem bruta informada pelo lojista (%); None = premissa do segmento.
+        "grossMarginPct": comp["gross_margin_pct"],
+        "fixedCostsComplete": bool(comp["fixed_costs_complete"]),
         "bills": bills,
         "entries": entries,
         "paid": paid,
@@ -412,6 +423,15 @@ def upsert_company_profile(
     elif "initialBalance" in payload and float(payload["initialBalance"]) != float(comp["initial_balance"]):
         balance_date = current_reference_date().isoformat()
 
+    # Margem informada: `None` explícito limpa (volta à premissa do segmento); ausente mantém.
+    gross_margin_pct = comp["gross_margin_pct"]
+    if "grossMarginPct" in payload:
+        raw = payload["grossMarginPct"]
+        gross_margin_pct = None if raw is None else min(95.0, max(2.0, float(raw)))
+    fixed_costs_complete = int(
+        bool(payload.get("fixedCostsComplete", bool(comp["fixed_costs_complete"])))
+    )
+
     with conn:
         conn.execute(
             """
@@ -427,6 +447,8 @@ def upsert_company_profile(
                 encumbered_receivables_pct = ?,
                 history_days = ?,
                 balance_date = ?,
+                gross_margin_pct = ?,
+                fixed_costs_complete = ?,
                 updated_at = ?
             WHERE id = ? AND owner_user_id = ?
             """,
@@ -442,6 +464,8 @@ def upsert_company_profile(
                 float(payload.get("encumberedReceivablesPct", comp["encumbered_receivables_pct"])),
                 int(payload.get("historyDays", comp["history_days"])),
                 balance_date,
+                gross_margin_pct,
+                fixed_costs_complete,
                 int(time.time()),
                 company_id,
                 user_id,

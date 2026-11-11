@@ -31,6 +31,7 @@ import {
   type CustomProfile,
 } from "../lib/customBusiness";
 import { formatBRL, parseBRL } from "../lib/format";
+import { segmentPrior } from "../lib/segmentPriors";
 import { printExecutivePdfReport } from "../lib/report";
 import { Card, Eyebrow, SectionTitle, SyntheticFooter } from "./ui";
 
@@ -200,6 +201,13 @@ export function ProfileScreen({
   const [editEncumbered, setEditEncumbered] = useState(
     String(customProfile?.encumberedReceivablesPct ?? 0),
   );
+  const [editMargin, setEditMargin] = useState(
+    customProfile?.grossMarginPct !== undefined ? String(customProfile.grossMarginPct) : "",
+  );
+  const [editFixedComplete, setEditFixedComplete] = useState(
+    customProfile?.fixedCostsComplete ?? false,
+  );
+  const segmentMarginPct = Math.round(segmentPrior(editSegment).grossMargin * 100);
 
   const handleSaveEdit = (event: FormEvent) => {
     event.preventDefault();
@@ -207,6 +215,8 @@ export function ProfileScreen({
     const parsedBal = parseBRL(editBalance);
     const parsedSales = parseBRL(editSales);
     const parsedEnc = Math.min(90, Math.max(0, Number(editEncumbered) || 0));
+    const marginText = editMargin.trim().replace(",", ".");
+    const parsedMargin = marginText === "" ? undefined : Number(marginText);
     const nextProfile: CustomProfile = {
       // Mantém o que não está no formulário (regime, data do saldo, histórico importado…).
       ...customProfile,
@@ -218,6 +228,11 @@ export function ProfileScreen({
       initialBalance: Number.isFinite(parsedBal) ? parsedBal : defaults.initialBalance,
       monthlySales: parsedSales > 0 ? parsedSales : defaults.monthlySales,
       encumberedReceivablesPct: parsedEnc,
+      grossMarginPct:
+        parsedMargin !== undefined && Number.isFinite(parsedMargin)
+          ? Math.min(95, Math.max(2, parsedMargin))
+          : undefined,
+      fixedCostsComplete: editFixedComplete,
       bills: customProfile?.bills ?? [],
     };
     onUpdateProfile(nextProfile);
@@ -343,6 +358,36 @@ export function ProfileScreen({
                 onChange={(e) => setEditEncumbered(e.target.value)}
                 className="mt-1 h-11 w-full rounded-xl border border-line bg-white px-3 text-sm font-semibold tabular-nums text-ink outline-none focus:border-primary"
               />
+            </label>
+            <label className="block text-xs font-semibold text-ink">
+              Margem bruta do seu negócio (%)
+              <input
+                inputMode="decimal"
+                value={editMargin}
+                onChange={(e) => setEditMargin(e.target.value.replace(/[^\d.,]/g, ""))}
+                placeholder={`Em branco = típica do segmento (${segmentMarginPct}%)`}
+                aria-describedby="margem-ajuda"
+                className="mt-1 h-11 w-full rounded-xl border border-line bg-white px-3 text-sm font-semibold tabular-nums text-ink outline-none placeholder:font-normal placeholder:text-muted focus:border-primary"
+              />
+              <span id="margem-ajuda" className="mt-1 block text-[11px] font-normal leading-snug text-muted">
+                Quanto sobra de cada R$ 100 vendidos depois de pagar mercadorias e insumos. Ex.: se
+                os insumos custam R$ 52 a cada R$ 100, a margem é 48%.
+              </span>
+            </label>
+            <label className="flex items-start gap-2.5 rounded-xl bg-surface p-3 text-xs font-semibold text-ink">
+              <input
+                type="checkbox"
+                checked={editFixedComplete}
+                onChange={(e) => setEditFixedComplete(e.target.checked)}
+                className="mt-0.5 size-4 accent-primary"
+              />
+              <span>
+                Minhas contas cadastradas são todas as despesas fixas do negócio
+                <span className="mt-0.5 block font-normal leading-snug text-muted">
+                  Desmarcado, a previsão acrescenta uma estimativa de despesas fixas típicas do
+                  segmento que ainda não foram cadastradas.
+                </span>
+              </span>
             </label>
             <button
               type="submit"

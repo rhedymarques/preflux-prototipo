@@ -100,6 +100,8 @@ class CompanyProfileUpdate(BaseModel):
     encumberedReceivablesPct: Optional[float] = None
     historyDays: Optional[int] = None
     balanceDate: Optional[str] = None
+    grossMarginPct: Optional[float] = Field(default=None, ge=0, le=100)
+    fixedCostsComplete: Optional[bool] = None
     dailyHistory: Optional[List["DailyHistoryInput"]] = Field(default=None, max_length=400)
     bills: Optional[List[BillInput]] = None
 

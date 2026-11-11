@@ -50,6 +50,8 @@ export function baseDailySales(monthlySales: number, prior: SegmentPrior): numbe
 }
 
 export interface CostStructure {
+  /** Margem bruta usada no cálculo (fração). */
+  grossMargin: number;
   /** Custo variável diário: (1 − margem bruta) das vendas. */
   variableDailyCost: number;
   /** Parte da despesa fixa típica do segmento que o lojista ainda não cadastrou como conta. */
@@ -63,17 +65,40 @@ export interface CostStructure {
  * fixa típica do segmento (e passam a cair no vencimento); só o que falta para o típico segue
  * diluído por dia. Sem dupla contagem e sem salto ao cadastrar a primeira conta.
  */
+export interface CostOverrides {
+  /** Margem bruta informada pelo lojista, em % (substitui a premissa do segmento). */
+  grossMarginPct?: number;
+  /** O lojista declarou que as contas cadastradas são todas as despesas fixas do negócio. */
+  fixedCostsComplete?: boolean;
+}
+
+/** Margem bruta efetiva (fração): a informada pelo lojista, se houver, ou a do segmento. */
+export function effectiveGrossMargin(prior: SegmentPrior, overrides?: CostOverrides): number {
+  const pct = overrides?.grossMarginPct;
+  return pct !== undefined && Number.isFinite(pct)
+    ? Math.min(0.95, Math.max(0.02, pct / 100))
+    : prior.grossMargin;
+}
+
 export function resolveCostStructure(
   monthlySales: number,
   prior: SegmentPrior,
   totalMonthlyBills: number,
+  overrides?: CostOverrides,
 ): CostStructure {
-  const variableDailyCost = (monthlySales * (1 - prior.grossMargin)) / DAYS_PER_MONTH;
+  const grossMargin = effectiveGrossMargin(prior, overrides);
+  const variableDailyCost = (monthlySales * (1 - grossMargin)) / DAYS_PER_MONTH;
+  // A despesa fixa típica é uma fração do faturamento própria do segmento; ela não muda quando o
+  // lojista informa a margem bruta (o que muda é o custo variável). Se ele declarou que as contas
+  // cadastradas são todas as despesas fixas, nada é estimado além delas.
   const typicalMonthlyOverhead =
     monthlySales * Math.max(0, prior.grossMargin - prior.typicalNetMargin);
-  const unlisted = Math.max(0, typicalMonthlyOverhead - Math.max(0, totalMonthlyBills));
+  const unlisted = overrides?.fixedCostsComplete
+    ? 0
+    : Math.max(0, typicalMonthlyOverhead - Math.max(0, totalMonthlyBills));
   const unlistedOverheadDaily = unlisted / DAYS_PER_MONTH;
   return {
+    grossMargin,
     variableDailyCost,
     unlistedOverheadDaily,
     dailyCost: variableDailyCost + unlistedOverheadDaily,

@@ -197,6 +197,9 @@ export async function syncCompanyToBackend(profile: CustomProfile): Promise<void
         encumberedReceivablesPct: profile.encumberedReceivablesPct ?? 0,
         historyDays: profile.historyDays ?? 14,
         balanceDate: profile.balanceDate,
+        // `null` limpa a margem no servidor (volta à premissa do segmento).
+        grossMarginPct: profile.grossMarginPct ?? null,
+        fixedCostsComplete: profile.fixedCostsComplete ?? false,
         // Só os totais diários do extrato importado seguem para o servidor (treino do modelo);
         // as linhas do extrato ficam no dispositivo.
         dailyHistory: profile.dailyHistory,

@@ -102,6 +102,10 @@ export interface CustomProfile {
   coverageMode?: "sales_only" | "full_cash";
   /** Data (ISO) em que `initialBalance` foi informado. Sem ela, vale o dia em que a curva é montada. */
   balanceDate?: string;
+  /** Margem bruta do negócio em % (1 − custo das mercadorias/insumos ÷ vendas). Sem ela, vale a do segmento. */
+  grossMarginPct?: number;
+  /** As contas cadastradas são todas as despesas fixas: a previsão não estima despesas além delas. */
+  fixedCostsComplete?: boolean;
   /**
    * Totais diários do último extrato/planilha importado. É o que segue para o servidor treinar o
    * modelo (só os agregados; as linhas do extrato não saem do dispositivo).
@@ -193,7 +197,10 @@ export function buildCustomBusiness(
   // real, as duas curvas centrais coincidem. Por isso a linha central não leva ruído aleatório —
   // a incerteza aparece só na faixa.
   const totalBills = bills.reduce((sum, b) => sum + b.amount, 0);
-  const costs = resolveCostStructure(monthly, prior, totalBills);
+  const costs = resolveCostStructure(monthly, prior, totalBills, {
+    grossMarginPct: profile.grossMarginPct,
+    fixedCostsComplete: profile.fixedCostsComplete,
+  });
 
   const params = {
     ...baseCfg,
@@ -273,9 +280,12 @@ export function buildCustomBusiness(
         },
   ];
 
+  // Margem curta (a informada pelo lojista ou a do segmento) bloqueia promoção, como no backend.
   const promoBlockedReason =
-    templateId === "mercado"
-      ? "Mercado de bairro trabalha com margem curta: um desconto pode levar quase todo o lucro da venda e tirar mais dinheiro do caixa do que trazer."
+    costs.grossMargin <= 0.28
+      ? profile.grossMarginPct !== undefined
+        ? `Com margem bruta de ${Math.round(costs.grossMargin * 100)}%, um desconto pode levar quase todo o lucro da venda e tirar mais dinheiro do caixa do que trazer.`
+        : "Mercado de bairro trabalha com margem curta: um desconto pode levar quase todo o lucro da venda e tirar mais dinheiro do caixa do que trazer."
       : lowHistory
         ? "Seu negócio ainda tem pouco histórico de vendas. Sem esses dados, não dá para saber se a promoção traria clientes novos ou só reduziria o valor de cada venda."
         : undefined;

@@ -60,8 +60,19 @@ SEGMENT_PRIORS: Dict[str, Dict[str, Any]] = {
 }
 
 
+def effective_gross_margin(prior: Dict[str, Any], gross_margin_pct: Optional[float] = None) -> float:
+    """Margem bruta efetiva (fração): a informada pelo lojista, se houver, ou a do segmento."""
+    if gross_margin_pct is not None and math.isfinite(float(gross_margin_pct)):
+        return min(0.95, max(0.02, float(gross_margin_pct) / 100.0))
+    return float(prior["gross_margin"])
+
+
 def resolve_cost_structure(
-    monthly_sales: float, prior: Dict[str, Any], total_monthly_bills: float
+    monthly_sales: float,
+    prior: Dict[str, Any],
+    total_monthly_bills: float,
+    gross_margin_pct: Optional[float] = None,
+    fixed_costs_complete: bool = False,
 ) -> Dict[str, float]:
     """
     Converte faturamento mensal + contas fixas informadas em bases diárias coerentes:
@@ -78,10 +89,16 @@ def resolve_cost_structure(
         MONTH_START_DIP_DAYS * prior["month_start_dip"] + (DAYS_PER_MONTH - MONTH_START_DIP_DAYS)
     ) / DAYS_PER_MONTH
     daily_sales = monthly_sales / DAYS_PER_MONTH / weekday_avg / dip_avg
-    variable_daily = monthly_sales * (1.0 - prior["gross_margin"]) / DAYS_PER_MONTH
+    gross_margin = effective_gross_margin(prior, gross_margin_pct)
+    variable_daily = monthly_sales * (1.0 - gross_margin) / DAYS_PER_MONTH
+    # A despesa fixa típica é própria do segmento e não muda com a margem informada; se o lojista
+    # declarou que as contas cadastradas são todas as despesas fixas, nada é estimado além delas.
     typical_overhead = monthly_sales * max(0.0, prior["gross_margin"] - prior["typical_net_margin"])
-    unlisted_overhead = max(0.0, typical_overhead - max(0.0, total_monthly_bills))
+    unlisted_overhead = (
+        0.0 if fixed_costs_complete else max(0.0, typical_overhead - max(0.0, total_monthly_bills))
+    )
     return {
+        "grossMargin": gross_margin,
         "dailySales": daily_sales,
         "variableDailyCost": variable_daily,
         "unlistedOverheadDaily": unlisted_overhead / DAYS_PER_MONTH,
@@ -240,7 +257,14 @@ def generate_mvp_forecast(
     )
 
     total_monthly_bills = sum(max(0.0, float(b.get("amount") or 0.0)) for b in bills)
-    costs = resolve_cost_structure(monthly_sales, prior, total_monthly_bills)
+    raw_margin = company_state.get("grossMarginPct")
+    costs = resolve_cost_structure(
+        monthly_sales,
+        prior,
+        total_monthly_bills,
+        gross_margin_pct=float(raw_margin) if raw_margin is not None else None,
+        fixed_costs_complete=bool(company_state.get("fixedCostsComplete")),
+    )
     daily_sales_base = costs["dailySales"] * free_receivables_factor
     # No modo "somente vendas" as despesas fixas ainda não foram informadas: a curva usa a despesa
     # típica do segmento (em vez de custo zero) e as conclusões seguem travadas pelo diagnóstico.
@@ -339,7 +363,7 @@ def generate_mvp_forecast(
             "detail": "Você importou entradas, mas ainda não cadastrou compromissos fixos (aluguel, folha, DAS, fornecedores). Conclusões sobre insolvência ou tomada de crédito estão travadas por segurança.",
             "marginLocked": True,
         }
-    elif prior["gross_margin"] <= 0.28 or structural_outflow > monthly_sales * 0.96:
+    elif costs["grossMargin"] <= 0.28 or structural_outflow > monthly_sales * 0.96:
         diagnosis = {
             "cause": "margem",
             "badge": "Pressão de margem e saídas concentradas",

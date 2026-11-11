@@ -27,6 +27,8 @@ CREATE TABLE IF NOT EXISTS public.companies (
     tenure TEXT NOT NULL DEFAULT 'Mais de 2 anos',
     initial_balance NUMERIC(14, 2) NOT NULL DEFAULT 0,
     balance_date DATE, -- data em que initial_balance foi informado; lançamentos anteriores já estão nele
+    gross_margin_pct NUMERIC(5, 2), -- margem bruta informada pelo lojista (%); NULL = premissa do segmento
+    fixed_costs_complete BOOLEAN NOT NULL DEFAULT FALSE, -- contas cadastradas = todas as despesas fixas
     monthly_sales NUMERIC(14, 2) NOT NULL DEFAULT 50000,
     source TEXT NOT NULL DEFAULT 'connect',
     coverage_mode TEXT NOT NULL DEFAULT 'full_cash', -- 'sales_only' | 'full_cash'
