@@ -1,3 +1,4 @@
+import { isBusinessDayISO, nextBusinessDayISO } from "../lib/brazilCalendar";
 // Dados sintéticos do protótipo Preflux. Nenhum valor representa um negócio real.
 
 export type BaseBusinessId = "bar" | "loja" | "mercado" | "cafe";
@@ -179,6 +180,12 @@ export interface SeriesParams {
   scheduled: Scheduled[];
   sigma: number; // desvio diário do fluxo líquido
   noise: number; // ruído do caminho central
+  /**
+   * Calendário bancário (negócio personalizado): boletos que vencem em fim de semana ou feriado
+   * saem no próximo dia útil, e a parte das vendas no cartão só é liquidada em dia útil.
+   * Os negócios de demonstração não usam (curvas calibradas à mão).
+   */
+  bankingCalendar?: { cardShare: number };
 }
 
 function mulberry32(seed: number) {
@@ -205,22 +212,47 @@ export function generateSeries(p: SeriesParams): ForecastPoint[] {
   const rand = mulberry32(p.seed);
   const points: ForecastPoint[] = [];
   let balance = p.start;
+  const banking = p.bankingCalendar;
+  // Com calendário bancário, os boletos já chegam deslocados para o dia útil efetivo.
+  const shiftedBills = new Map<string, number>();
+  if (banking) {
+    const end = isoAddDays(START_DATE, FORECAST_DAYS - 1);
+    scheduledOccurrences(p.scheduled, isoAddDays(START_DATE, -6), end, true).forEach((o) =>
+      shiftedBills.set(o.date, (shiftedBills.get(o.date) ?? 0) + o.amount),
+    );
+  }
+  let pendingCard = 0;
   for (let i = 0; i < FORECAST_DAYS; i++) {
     const d = addDays(START_DATE, i);
+    const iso = d.toISOString().slice(0, 10);
     const dom = d.getUTCDate();
     const wd = d.getUTCDay();
     const dip = dom <= 12 ? p.monthStartDip : 1;
-    const sales = p.dailySales * p.weekday[wd] * dip;
-    const scheduled = p.scheduled
-      .filter(
-        (s) => s.dayOfMonth === dom && (s.month === undefined || s.month === d.getUTCMonth() + 1),
-      )
-      .reduce((acc, s) => acc + s.amount, 0);
+    const grossSales = p.dailySales * p.weekday[wd] * dip;
+    let sales = grossSales;
+    if (banking) {
+      const card = grossSales * banking.cardShare;
+      if (isBusinessDayISO(iso)) {
+        sales = grossSales + pendingCard;
+        pendingCard = 0;
+      } else {
+        sales = grossSales - card;
+        pendingCard += card;
+      }
+    }
+    const scheduled = banking
+      ? (shiftedBills.get(iso) ?? 0)
+      : p.scheduled
+          .filter(
+            (s) =>
+              s.dayOfMonth === dom && (s.month === undefined || s.month === d.getUTCMonth() + 1),
+          )
+          .reduce((acc, s) => acc + s.amount, 0);
     const jitter = (rand() - 0.5) * 2 * p.noise;
     balance += sales - p.dailyCost + scheduled + jitter;
     const spread = 1.96 * p.sigma * Math.sqrt(i + 1);
     points.push({
-      date: d.toISOString().slice(0, 10),
+      date: iso,
       central: Math.round(balance),
       lower: Math.round(balance - spread),
       upper: Math.round(balance + spread),
@@ -856,8 +888,18 @@ function makeDailySales(templateId: BaseBusinessId, monthly: number, seed: numbe
   });
 }
 
-/** Ocorrências da agenda de contas entre duas datas (inclusive). */
-export function scheduledOccurrences(scheduled: Scheduled[], from: string, to: string) {
+/**
+ * Ocorrências da agenda de contas entre duas datas (inclusive).
+ * Com `shiftToBusinessDay`, a data devolvida é o dia útil bancário em que a conta efetivamente sai
+ * (vencimentos em fim de semana ou feriado vão para o próximo dia útil); ocorrências deslocadas
+ * para depois de `to` ficam de fora.
+ */
+export function scheduledOccurrences(
+  scheduled: Scheduled[],
+  from: string,
+  to: string,
+  shiftToBusinessDay = false,
+) {
   const out: { label: string; date: string; amount: number }[] = [];
   for (let i = 0; ; i++) {
     const d = addDays(from, i);
@@ -867,11 +909,13 @@ export function scheduledOccurrences(scheduled: Scheduled[], from: string, to: s
       if (
         s.dayOfMonth === d.getUTCDate() &&
         (s.month === undefined || s.month === d.getUTCMonth() + 1)
-      )
-        out.push({ label: s.label, date: iso, amount: s.amount });
+      ) {
+        const date = shiftToBusinessDay ? nextBusinessDayISO(iso) : iso;
+        if (date <= to) out.push({ label: s.label, date, amount: s.amount });
+      }
     });
   }
-  return out;
+  return out.sort((a, b) => a.date.localeCompare(b.date));
 }
 
 const slug = (text: string) =>
@@ -895,7 +939,12 @@ export function makeOperationalData(input: {
   const today = START_DATE;
   const historyStart = isoAddDays(today, -14);
   const end = isoAddDays(today, FORECAST_DAYS - 1);
-  const occurrences = scheduledOccurrences(params.scheduled, historyStart, end);
+  const occurrences = scheduledOccurrences(
+    params.scheduled,
+    historyStart,
+    end,
+    !!params.bankingCalendar,
+  );
   const dailySales = makeDailySales(templateId, input.monthlySales, input.seed);
   const todaySales = dailySales.at(-1)?.total ?? 0;
   const profile = paymentProfiles[templateId];

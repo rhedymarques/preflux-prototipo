@@ -161,6 +161,8 @@ def build_operating_history_series(
     values: List[float] = []
     pending_card = 0.0
     noise_scale = max(40.0, daily_sales_base * 0.12)
+    prior_idx: List[int] = []
+    prior_noise: List[float] = []
 
     for idx in range(n_days):
         curr = start_dt - timedelta(days=n_days - idx)
@@ -184,9 +186,20 @@ def build_operating_history_series(
             # Concentração de saídas em dias típicos de vencimento, compensada nos demais dias:
             # muda o formato do mês sem acrescentar custo ao total (média mensal ~zero).
             dom_effect = (-1.0 if curr.day in (5, 6, 7, 15, 20) else 5.0 / 25.4) * (daily_cost_base * 0.18)
-            val = expected_flow + weekly_harmonic + dom_effect + float(rng.normal(0.0, noise_scale))
+            noise = float(rng.normal(0.0, noise_scale))
+            val = expected_flow + weekly_harmonic + dom_effect + noise
+            prior_idx.append(idx)
+            prior_noise.append(noise)
         dates.append(curr)
         values.append(val)
+
+    # O ruído dos dias sem extrato serve para o modelo aprender a variabilidade, não o nível:
+    # sem recentrar, a média amostral do ruído virava um lucro ou prejuízo fictício que mudava
+    # de empresa para empresa (a semente depende do nome) e era projetado pelos 60 dias.
+    if prior_noise:
+        noise_mean = sum(prior_noise) / len(prior_noise)
+        for k in prior_idx:
+            values[k] -= noise_mean
 
     source_kind = "observed_statement" if len(observed_by_iso) >= 28 else "segment_prior_calibrated"
     return dates, np.array(values, dtype=float), source_kind
