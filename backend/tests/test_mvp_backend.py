@@ -765,5 +765,58 @@ class TestPrefluxMvpBackend(unittest.TestCase):
             os.unlink(legacy.name)
 
 
+    def test_imported_history_trains_model_without_double_counting_bills(self) -> None:
+        """Totais diários do extrato chegam ao modelo sem as saídas que viraram contas fixas."""
+        parsed = parse_ofx(SAMPLE_OFX, "itau.ofx")
+        self.assertTrue(parsed["success"])
+        history = parsed["dailyHistory"]
+        bill_out = sum(d["billOutflow"] for d in history)
+        operating_out = sum(d["outflow"] for d in history)
+        self.assertAlmostEqual(bill_out + operating_out, parsed["totalOutflow"], delta=1.0)
+        self.assertAlmostEqual(bill_out, sum(b["amount"] for b in parsed["bills"]), delta=len(parsed["bills"]))
+        for d in history:
+            self.assertAlmostEqual(d["netFlow"], d["inflow"] - d["outflow"], places=2)
+
+        os.environ["PREFLUX_SQLITE_PATH"] = self.tmp_db.name
+        import backend.db as db_mod
+
+        db_mod.DEFAULT_DB_PATH = self.tmp_db.name
+        from backend.app import (
+            AuthCodeRequest, AuthVerifyRequest, CompanyProfileUpdate, DailyHistoryInput,
+            read_company, request_login_code, update_company, verify_login_code,
+        )
+
+        code = request_login_code(AuthCodeRequest(contact="extrato@preflux.com.br"))["devCode"]
+        session = verify_login_code(AuthVerifyRequest(contact="extrato@preflux.com.br", code=code))
+        ctx = {"company_id": session["company"]["id"], "user_id": session["user"]["id"]}
+
+        # O app envia só os totais diários da importação (60 dias antes de 11/11/2026).
+        rows = [
+            DailyHistoryInput(date=(date(2026, 11, 11) - timedelta(days=k)).isoformat(), inflow=1100.0, outflow=820.0)
+            for k in range(1, 61)
+        ]
+        update_company(
+            CompanyProfileUpdate(segment="Alimentação", monthlySales=30000.0, historyDays=60, dailyHistory=rows),
+            ctx=ctx,
+        )
+        res = read_company(baseDate="2026-11-11", ledger="exclude", ctx=ctx)
+        self.assertEqual(len(res["company"]["dailyHistory"]), 60)
+        self.assertEqual(res["mvpForecast"]["model"]["observedDays"], 60)
+        self.assertEqual(res["mvpForecast"]["model"]["historySource"], "observed_statement")
+        self.assertGreater(res["mvpForecast"]["model"]["mlWeight"], 0.0)
+
+        # Uma nova importação substitui a anterior (não acumula dias antigos); datas ilegíveis caem fora.
+        update_company(
+            CompanyProfileUpdate(dailyHistory=[
+                DailyHistoryInput(date="2026-11-10", inflow=500.0, outflow=100.0),
+                DailyHistoryInput(date="sem data", inflow=1.0, outflow=1.0),
+            ]),
+            ctx=ctx,
+        )
+        again = read_company(baseDate="2026-11-11", ledger="exclude", ctx=ctx)
+        self.assertEqual([d["date"] for d in again["company"]["dailyHistory"]], ["2026-11-10"])
+        self.assertEqual(again["mvpForecast"]["model"]["observedDays"], 1)
+
+
 if __name__ == "__main__":
     unittest.main()

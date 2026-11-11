@@ -1,6 +1,6 @@
 # Handoff Técnico Completo — `preflux-prototipo`
 
-> **Última atualização:** Seções 3.9 e 3.10 — premissas unificadas entre a série local e o motor do servidor, e data real no negócio personalizado.
+> **Última atualização:** Seção 3.11 — paridade exata entre app e servidor, datas reais no backend, caixa sincronizado e extrato importado chegando ao modelo.
 > **Instrução para o próximo agente:** Leia este documento junto com [`AGENTS.md`](AGENTS.md), [`README.md`](README.md) e [`GUIA_DO_GRUPO.md`](GUIA_DO_GRUPO.md) antes de modificar o código.
 
 ---
@@ -201,6 +201,34 @@ Decisões tomadas sem o dono do produto presente (padrões conservadores, fácei
 6. **Histórico simulado sinalizado**: `SimulatedHistoryNotice` (Vendas e Caixa diário) avisa, no negócio personalizado, que vendas, produtos e movimentações do histórico são exemplos simulados a partir do faturamento informado — só saldo, contas e lançamentos `manual` são do usuário. Essas movimentações de exemplo não entram no saldo.
 7. **Verificado em navegador** com a API local: onboarding → gráfico começa em 11/11/2026 (data do ambiente), Caixa em "Hoje, 11 de novembro", lançamento novo datado de hoje, curva do servidor na mesma data; com `balanceDate` 10 dias atrás aparecem o aviso e as contas de 05/11 e 10/11 como atrasadas; Bar do Léo inalterado.
 
+### 3.11. Paridade Exata dos Motores, Datas Reais no Backend, Caixa Sincronizado e Extrato Importado
+Fecha as pendências deixadas pelas seções 3.9 e 3.10. Verificado com testes de paridade nos dois lados e em navegador (Chromium, 1366×768) com a API FastAPI local e login OTP real.
+
+1. **Paridade exata da curva central (`shared/segment_priors.json`, `engine.py`, `forecasting.py`, `segmentPriors.ts`, `customBusiness.ts`, `mockData.ts`)**:
+   - O arquivo compartilhado passou a conter também o peso de cada dia da semana (`weekday`), o fator de início de mês (`monthStartDip`), os planos de delivery e a janela de contas vencidas. Os dois motores usam a mesma sazonalidade e a mesma normalização (`baseDailySales` / `resolve_cost_structure`).
+   - **Peso do modelo proporcional ao extrato real**: `ml_weight = peso do estágio × min(1, dias observados / 90)`. Sem extrato, o "histórico" é gerado pelas próprias premissas e o modelo não traz informação: peso 0 e a curva central é o fluxo estrutural. `model.observedDays` e `model.mlWeight` vão na resposta e aparecem na nota sob o gráfico.
+   - Série local do negócio personalizado: linha central **sem ruído aleatório** (a incerteza fica só na faixa) e sem arredondar as bases diárias.
+   - **Convenção do dia zero** igual nos dois lados: hoje parte do saldo conhecido, descontando só as contas que vencem hoje; o fluxo operacional previsto começa amanhã.
+   - Resultado: nos 12 perfis de comparação (4 segmentos × contas em 0%, 25% e 40%) a curva central é **idêntica** nos dois motores, inclusive no Mercado com contas grandes (R$ 2.098 dos dois lados; antes R$ 5.348 vs. −R$ 4.105).
+   - Testes de paridade com os mesmos valores-fixos nos dois lados: `test_structural_parity_with_frontend` / "Paridade com o motor do servidor".
+2. **Calendário e datas no backend (`calendar_br.py`, `brazilCalendar.ts`, `app.py`, `alerts.py`, `jobs.py`)**:
+   - Feriados móveis calculados pela Páscoa (`movable_holidays` / `movableHolidaysISO`), para qualquer ano. A tabela 2025–2027 e o limite de `baseDate` a essa janela foram removidos.
+   - `current_reference_date()`: data corrente no fuso de Brasília; `PREFLUX_REFERENCE_DATE=YYYY-MM-DD` fixa a data. Rotas sem `baseDate` e o `morning-digest` usam essa data (antes, 15/09/2026). CLI: `python3 -m backend.jobs morning-digest --date=YYYY-MM-DD`.
+   - `generate_mvp_forecast` chamado sem data continua em `DEMO_REFERENCE_DATE` (15/09/2026), para testes determinísticos.
+   - Contas com rótulo "5º dia útil" caem no 5º dia útil de cada mês **nos dois lados** (`effectiveDueDate` / `bill_due_date`); antes o app usava um dia fixo calculado para setembro de 2026.
+3. **Caixa no servidor com as regras do app (`engine.py`, `db.py`, `app.py`, `apiClient.ts`, `App.tsx`)**:
+   - `companies.balance_date` (com migração automática no SQLite e coluna no schema Postgres): o servidor guarda a data do saldo; mudar só o saldo carimba a data corrente.
+   - `generate_mvp_forecast` aplica lançamentos (`entry_arrivals`, mesmos prazos de `entryArrivals`), baixas por ocorrência (`custom-<slug>-<data>`, mesmo id do app) e contas vencidas desde a data do saldo — até `overdueLookbackDays` = 90 dias (eram 14) nos dois lados.
+   - `apply_ledger=False` / `GET /api/company?ledger=exclude` devolve a curva-base: é o que o app pede, porque ele aplica o próprio caixa por cima (sem contar duas vezes).
+   - `PUT /api/ledger` recebe o caixa manual completo e substitui o do servidor. O app envia a cada alteração (com atraso de 0,8 s) e, ao entrar, adota o caixa do servidor se o dispositivo estiver vazio. Só "Meu negócio" é sincronizado.
+   - Teste de paridade do caixa com cenário de 9 lançamentos, 3 baixas e contas vencidas: `test_ledger_semantics_mirror_app` / "Paridade do caixa com o servidor" — 60 pontos e saldo de hoje idênticos.
+4. **Extrato importado chega ao modelo e ao Caixa (`ofxParser.ts`, `csvParser.ts`, `parsers.py`, `customBusiness.ts`, `AppScreens.tsx`)**:
+   - Antes o app importava só no navegador e o servidor nunca recebia dados reais (peso do modelo sempre 0 na prática).
+   - Os parsers do app devolvem `dailyHistory` (totais diários) e `transactions` (linhas). O perfil guarda os dois; **só os totais diários** seguem para o servidor (`PUT /api/company` → `dailyHistory`, substituindo a importação anterior). As linhas e o arquivo não saem do dispositivo.
+   - As saídas que viraram contas fixas ficam fora do histórico operacional nos dois lados (`aggregateDailyHistory` / `_daily_history_without_bills`): a previsão já as desconta no vencimento.
+   - No Caixa de "Meu negócio", as linhas importadas substituem as movimentações de exemplo, com aviso, período de 30 dias e navegação até 90 dias atrás. Elas não alteram saldo nem curva (o saldo informado já as contém).
+5. **Defeito antigo corrigido (`AppScreens.tsx`, `App.tsx`)**: o botão de excluir na lista de movimentações cortava o final do identificador e não excluía nada desde o commit `6c3824f`, embora o aviso "Lançamento removido" aparecesse. Agora exclui, remove a baixa associada e não anuncia o que não fez.
+
 ---
 
 ## 4. Como Visualizar e Verificar o Projeto
@@ -215,8 +243,8 @@ Todos os comandos abaixo devem passar com código de saída `0`:
 
 ```bash
 pnpm typecheck      # Verifica tipos TypeScript (tsc --noEmit)
-pnpm test           # Executa os 18 testes automatizados do frontend/motor/PDF/atalhos/curva do servidor/premissas/calendário bancário/data real (tests/engine.test.ts)
-pnpm test:api       # Executa os 11 testes automatizados do backend FastAPI (backend/tests/test_mvp_backend.py)
+pnpm test           # Executa os 23 testes automatizados do frontend/motor/PDF/atalhos/paridade com o servidor/calendário/importação (tests/engine.test.ts)
+pnpm test:api       # Executa os 16 testes automatizados do backend FastAPI (backend/tests/test_mvp_backend.py)
 pnpm build          # Compila o bundle de produção em dist/ via Vite 8 (base: './')
 pnpm build:single   # Executa vite build + scripts/build-single.mjs gerando preflux_app.html
 ```
@@ -225,11 +253,13 @@ pnpm build:single   # Executa vite build + scripts/build-single.mjs gerando pref
 
 ## 5. O Que Continua Pendente / Próximos Passos (Fase 5 — Operação Externa e Piloto)
 
-0. **Pendências de produto em aberto (ver seção 3.8 para o que já foi resolvido)**:
-   - **Data real, o que ainda falta** (ver seção 3.10): os jobs do backend (`morning-digest`, `measure-outcomes`) e as rotas que não recebem `baseDate` continuam projetando a partir de 15/09/2026; as vendas e movimentações exibidas para "Meu negócio" seguem simuladas a partir do faturamento informado (só saldo, contas e lançamentos são do usuário); contas da agenda vencidas há mais de 14 dias sem atualização do saldo deixam de ser listadas.
-   - Lançamentos manuais do Caixa diário ficam só no `localStorage` (não são enviados a `/api/ledger/entries`); a curva do servidor recebe o deslocamento deles localmente via `applyLedger`.
-   - Os 4 negócios de demonstração continuam 100% sintéticos locais (não passam pelo backend).
-   - Caixa diário: o histórico sintético tem 14 dias; períodos maiores dependem de dados reais importados.
+0. **Pendências de produto em aberto (o que a seção 3.11 não resolveu)**:
+   - **Premissas por segmento** (`shared/segment_priors.json`): margem bruta, sobra típica, sazonalidade e dispersão são valores sintéticos definidos durante o desenvolvimento, não benchmarks. Precisam de revisão de quem conhece os segmentos (ou calibração com dados do piloto).
+   - **Aba Vendas de "Meu negócio"**: ritmo de vendas, formas de pagamento e produtos continuam simulados a partir do faturamento informado (sinalizado na tela). O extrato importado alimenta o Caixa e o modelo, não a aba Vendas.
+   - **Conflito entre dispositivos**: a sincronização do caixa é "o app manda o conjunto inteiro" (último a gravar vence). Dois dispositivos editando ao mesmo tempo podem sobrescrever um ao outro.
+   - **Importação antes do login**: os totais diários ficam no perfil e sobem no primeiro login; não há reenvio do arquivo original (ele nunca é guardado).
+   - **Classificação de contas no extrato**: as até 6 maiores saídas recorrentes viram contas fixas e saem do histórico operacional; se o usuário editar as contas depois, o histórico já enviado não é reclassificado até a próxima importação.
+   - Os 4 negócios de demonstração continuam 100% sintéticos locais, em 15/09/2026, e não passam pelo backend.
 
 1. **Configuração de Chaves Reais de Produção (Infraestrutura Externa)**:
    - Executar [`backend/schema_postgres_supabase.sql`](backend/schema_postgres_supabase.sql) em uma instância gerenciada do Supabase e definir as variáveis de ambiente `GEMINI_API_KEY` (ou `OPENAI_API_KEY`), `WHATSAPP_API_URL`, `WHATSAPP_API_TOKEN` e `PREFLUX_CRON_SECRET` no servidor de produção (as integrações HTTP foram validadas com transporte simulado em testes automatizados, pois não há chaves externas neste ambiente).
