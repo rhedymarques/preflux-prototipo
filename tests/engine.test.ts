@@ -460,3 +460,78 @@ test("Calendário bancário na série local: boleto de sábado/feriado sai no pr
   const bar = businesses.find((b) => b.id === "bar")!;
   assert.equal(summarize(bar.forecast).min.date, "2026-10-13");
 });
+
+test("Data real no negócio personalizado: saldo datado, contas vencidas e lançamentos anteriores ao saldo", async () => {
+  const { businessToday, localISODate } = await import("../src/data/mockData.ts");
+  const { isUsableForecast } = await import("../src/lib/customBusiness.ts");
+
+  // A data local não sofre deslocamento de fuso perto da meia-noite.
+  assert.equal(localISODate(new Date(2026, 10, 11, 23, 30)), "2026-11-11");
+  assert.equal(localISODate(new Date(2026, 0, 5, 0, 10)), "2026-01-05");
+
+  const today = "2026-11-11";
+  const profile = {
+    name: "Padaria Teste",
+    segment: "Alimentação" as const,
+    tenure: "Mais de 2 anos" as const,
+    source: "manual" as const,
+    bills: [{ id: "b1", label: "Aluguel", amount: 3000, day: 5 }],
+    initialBalance: 10000,
+    monthlySales: 30000,
+    balanceDate: "2026-11-01",
+  };
+  const { business, data } = buildCustomBusiness(profile, null, today);
+
+  assert.equal(business.today, today);
+  assert.equal(businessToday(business), today);
+  assert.equal(business.balanceDate, "2026-11-01");
+  assert.equal(business.forecast.length, 60);
+  assert.equal(business.forecast[0].date, today);
+  assert.ok(isUsableForecast(business.forecast, today));
+  assert.equal(isUsableForecast(business.forecast), false, "curva da data real não vale na data de referência");
+
+  // O aluguel de 05/11 venceu depois do saldo informado: fica atrasado (não é dado como pago),
+  // a previsão já desconta e o saldo de hoje ainda não.
+  const rent = data.payables.find((p) => p.description === "Aluguel" && p.dueDate === "2026-11-05")!;
+  assert.equal(rent.status, "overdue");
+  const noBills = buildCustomBusiness({ ...profile, bills: [] }, null, today);
+  assert.ok(
+    Math.abs(data.currentBalance - noBills.data.currentBalance) < 600,
+    "o saldo de hoje não deve cair pela conta ainda não paga",
+  );
+  // Sem a conta atrasada (saldo informado hoje), a mesma curva começa R$ 3.000 acima.
+  const fresh = buildCustomBusiness({ ...profile, balanceDate: today }, null, today);
+  assert.equal(fresh.business.forecast[0].central - business.forecast[0].central, 3000);
+  assert.equal(
+    fresh.data.payables.find((p) => p.dueDate === "2026-11-05")?.status,
+    "paid",
+    "conta anterior ao saldo informado já está embutida nele",
+  );
+
+  // Pagar hoje: o saldo cai e a curva não muda (ela já contava com a saída).
+  const paid: PaidRecord[] = [{ payableId: rent.id, businessId: "custom", paidDate: today }];
+  const afterPay = applyLedger(business, data, [], paid);
+  assert.equal(afterPay.data.currentBalance - data.currentBalance, -3000);
+  assert.equal(afterPay.business.forecast[10].central, business.forecast[10].central);
+  // No dia seguinte o pagamento continua valendo, sem devolver o dinheiro ao saldo.
+  const tomorrow = buildCustomBusiness(profile, null, "2026-11-12");
+  const tomorrowPaid = applyLedger(tomorrow.business, tomorrow.data, [], paid);
+  assert.equal(tomorrowPaid.data.currentBalance - tomorrow.data.currentBalance, -3000);
+  assert.equal(tomorrowPaid.data.payables.find((p) => p.id === rent.id)?.status, "paid");
+
+  // Lançamento anterior à data do saldo já está no saldo informado; depois dela, conta.
+  const entry = (id: string, date: string): LedgerEntry => ({
+    id, businessId: "custom", kind: "in", amount: 500, date,
+    description: "Venda", category: "Vendas", payment: "Pix", installments: 1, future: false,
+  });
+  const before = applyLedger(business, data, [entry("custom-manual-1", "2026-10-30")], []);
+  assert.equal(before.data.currentBalance, data.currentBalance);
+  const after = applyLedger(business, data, [entry("custom-manual-2", "2026-11-03")], []);
+  assert.equal(after.data.currentBalance - data.currentBalance, 500);
+  assert.equal(after.business.forecast[0].central - business.forecast[0].central, 500);
+
+  // As demonstrações continuam na data de referência fixa.
+  const bar = businesses.find((b) => b.id === "bar")!;
+  assert.equal(businessToday(bar), START_DATE);
+  assert.equal(bar.forecast[0].date, START_DATE);
+});

@@ -1,6 +1,6 @@
 # Handoff Técnico Completo — `preflux-prototipo`
 
-> **Última atualização:** Seção 3.9 — unificação das premissas da série local e do motor do servidor (`shared/segment_priors.json`).
+> **Última atualização:** Seções 3.9 e 3.10 — premissas unificadas entre a série local e o motor do servidor, e data real no negócio personalizado.
 > **Instrução para o próximo agente:** Leia este documento junto com [`AGENTS.md`](AGENTS.md), [`README.md`](README.md) e [`GUIA_DO_GRUPO.md`](GUIA_DO_GRUPO.md) antes de modificar o código.
 
 ---
@@ -186,6 +186,20 @@ Problema encontrado na seção 3.8: para o mesmo perfil, a série local e o serv
 9. **Diferença residual conhecida**: o servidor mistura a previsão do modelo (peso 0,25 a 0,80 conforme o histórico) com o fluxo estrutural; a série local é só estrutural. Sobra ~1–2% do faturamento de 60 dias entre os dois. Em margem muito estreita com contas grandes isso ainda pode mudar o sinal do menor saldo (Mercado com contas em 25% do faturamento: R$ 5.348 local vs. −R$ 4.105 no servidor).
 10. **Não afetado**: os 4 negócios de demonstração (`seriesConfig` em `mockData.ts`) continuam com suas curvas calibradas à mão. Testes de paridade: `test_cost_structure_shared_priors_and_calibration` (backend) e "Premissas compartilhadas…" (frontend) esperam os mesmos números.
 
+### 3.10. Data Real no Negócio Personalizado ("Meu negócio")
+Decisões tomadas sem o dono do produto presente (padrões conservadores, fáceis de rever):
+**(a)** o saldo informado passa a ter data; **(b)** sem extrato, ele só avança pelos lançamentos e baixas registrados — nenhum fluxo previsto é somado ao saldo; **(c)** saldo com 7+ dias gera um aviso pedindo atualização.
+
+1. **"Hoje" por negócio**: `Business.today` (ausente nas demonstrações) e o helper `businessToday()` em `mockData.ts` substituem a constante global nos pontos de uso. As 4 demonstrações continuam em `START_DATE = 2026-09-15`; "Meu negócio" usa `localISODate()` (data local do dispositivo). `App.tsx` reconfere a data a cada minuto e ao voltar para a aba, para cobrir a virada do dia.
+2. **Saldo datado**: `CustomProfile.balanceDate`, carimbado no onboarding e sempre que o saldo é alterado no Perfil (`withBalanceDate`). Perfis antigos sem a data valem como "informado hoje".
+3. **Motor (`ledger.ts`, `customBusiness.ts`, `mockData.ts`)**:
+   - `generateSeries(params, today)`, `makeOperationalData({ today, balanceDate })`, `dayIndex(iso, today)` e `payableStatus(due, today)` recebem a data.
+   - Lançamentos e baixas com data **anterior** a `balanceDate` não mexem no saldo (já estão nele); parcelas e repasses que caem depois continuam contando.
+   - Contas da agenda vencidas entre `balanceDate` e hoje aparecem como **atrasadas** (antes eram dadas como pagas) e seguem a convenção das demonstrações: a previsão já considera a saída e o saldo de hoje só cai quando a conta é baixada. A baixa continua valendo nos dias seguintes.
+4. **Servidor**: `GET /api/company?baseDate=YYYY-MM-DD` projeta a partir da data do cliente (aceita só 2025–2027, janela do calendário bancário; fora disso usa a referência). `isUsableForecast(points, today)` rejeita curva de outra data.
+5. **Interface**: a barra lateral mostra "Data real · hoje = DD/MM/AAAA" no negócio personalizado e "Dados sintéticos · hoje = 15/09/2026" nas demonstrações; `StaleBalanceNotice` (Início e Previsão) avisa quando o saldo tem 7+ dias; Caixa, novo lançamento e baixas usam a data do negócio.
+6. **Verificado em navegador** com a API local: onboarding → gráfico começa em 11/11/2026 (data do ambiente), Caixa em "Hoje, 11 de novembro", lançamento novo datado de hoje, curva do servidor na mesma data; com `balanceDate` 10 dias atrás aparecem o aviso e as contas de 05/11 e 10/11 como atrasadas; Bar do Léo inalterado.
+
 ---
 
 ## 4. Como Visualizar e Verificar o Projeto
@@ -200,8 +214,8 @@ Todos os comandos abaixo devem passar com código de saída `0`:
 
 ```bash
 pnpm typecheck      # Verifica tipos TypeScript (tsc --noEmit)
-pnpm test           # Executa os 16 testes automatizados do frontend/motor/PDF/atalhos/curva do servidor/premissas/calendário bancário (tests/engine.test.ts)
-pnpm test:api       # Executa os 10 testes automatizados do backend FastAPI (backend/tests/test_mvp_backend.py)
+pnpm test           # Executa os 17 testes automatizados do frontend/motor/PDF/atalhos/curva do servidor/premissas/calendário bancário/data real (tests/engine.test.ts)
+pnpm test:api       # Executa os 11 testes automatizados do backend FastAPI (backend/tests/test_mvp_backend.py)
 pnpm build          # Compila o bundle de produção em dist/ via Vite 8 (base: './')
 pnpm build:single   # Executa vite build + scripts/build-single.mjs gerando preflux_app.html
 ```
@@ -211,7 +225,7 @@ pnpm build:single   # Executa vite build + scripts/build-single.mjs gerando pref
 ## 5. O Que Continua Pendente / Próximos Passos (Fase 5 — Operação Externa e Piloto)
 
 0. **Pendências de produto em aberto (ver seção 3.8 para o que já foi resolvido)**:
-   - **Data de referência fixa**: "hoje" continua sendo `START_DATE = 2026-09-15` no frontend e `date(2026, 9, 15)` em `backend/engine.py`. Não foi alterado de propósito: os 4 negócios de demonstração são calibrados para essa janela (contas pontuais de outubro, textos como "aperto perto do dia 10", testes). Ancorar "Meu negócio" na data corrente exige (a) tornar a data um parâmetro por negócio (≈45 usos de `START_DATE`) e (b) uma definição de produto que ainda não existe: o perfil guarda um "saldo hoje" sem data; com o calendário andando, a curva recomeçaria todo dia do mesmo saldo. É preciso guardar "saldo em DD/MM" e decidir como ele avança sem extrato (só lançamentos manuais? importação obrigatória?).
+   - **Data real, o que ainda falta** (ver seção 3.10): os jobs do backend (`morning-digest`, `measure-outcomes`) e as rotas que não recebem `baseDate` continuam projetando a partir de 15/09/2026; as vendas e movimentações exibidas para "Meu negócio" seguem simuladas a partir do faturamento informado (só saldo, contas e lançamentos são do usuário); contas da agenda vencidas há mais de 14 dias sem atualização do saldo deixam de ser listadas.
    - Lançamentos manuais do Caixa diário ficam só no `localStorage` (não são enviados a `/api/ledger/entries`); a curva do servidor recebe o deslocamento deles localmente via `applyLedger`.
    - Os 4 negócios de demonstração continuam 100% sintéticos locais (não passam pelo backend).
    - Caixa diário: o histórico sintético tem 14 dias; períodos maiores dependem de dados reais importados.

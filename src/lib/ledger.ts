@@ -1,6 +1,7 @@
 import {
   FORECAST_DAYS,
   START_DATE,
+  businessToday,
   deliveryPlans,
   isoAddDays,
   type BaseBusinessId,
@@ -63,9 +64,9 @@ interface CashEvent {
   actual: boolean;
 }
 
-export const dayIndex = (iso: string) =>
+export const dayIndex = (iso: string, today: string = START_DATE) =>
   Math.round(
-    (new Date(`${iso}T12:00:00Z`).getTime() - new Date(`${START_DATE}T12:00:00Z`).getTime()) /
+    (new Date(`${iso}T12:00:00Z`).getTime() - new Date(`${today}T12:00:00Z`).getTime()) /
       86_400_000,
   );
 
@@ -98,9 +99,9 @@ export function entryArrivals(e: LedgerDraft, templateId: BaseBusinessId = "bar"
   return [{ date: isoAddDays(e.date, lag), amount: e.amount, part: "" }];
 }
 
-export function payableStatus(dueDate: string): Payable["status"] {
-  if (dueDate < START_DATE) return "overdue";
-  if (dueDate === START_DATE) return "today";
+export function payableStatus(dueDate: string, today: string = START_DATE): Payable["status"] {
+  if (dueDate < today) return "overdue";
+  if (dueDate === today) return "today";
   return "upcoming";
 }
 
@@ -120,16 +121,22 @@ export function applyLedger(
   );
   if (!own.length && !paidMap.size) return { business, data, changes: 0 };
 
+  const today = businessToday(business);
+  // O saldo informado em `balanceDate` já contém tudo o que aconteceu antes dessa data.
+  const balanceFloor = business.balanceDate ?? "";
+
   const events: CashEvent[] = [];
   const transactions: CashTransaction[] = [];
   const receivables = [...data.receivables];
 
   own.forEach((e) => {
     const arrivals = entryArrivals(e, business.templateId);
-    arrivals.forEach((a) => events.push({ date: a.date, amount: a.amount, actual: true }));
+    arrivals
+      .filter((a) => a.date >= balanceFloor)
+      .forEach((a) => events.push({ date: a.date, amount: a.amount, actual: true }));
     if (e.kind === "in")
       arrivals
-        .filter((a) => a.date > START_DATE)
+        .filter((a) => a.date > today)
         .forEach((a) =>
           receivables.push({
             description: `${e.description}${a.part}`,
@@ -159,7 +166,7 @@ export function applyLedger(
       description: e.description,
       dueDate: e.dueDate!,
       amount: e.amount,
-      status: payableStatus(e.dueDate!),
+      status: payableStatus(e.dueDate!, today),
       manual: true,
     }));
 
@@ -170,13 +177,14 @@ export function applyLedger(
       // Conta ainda aberta: a previsão já desconta (base) ou passa a descontar (nova) no vencimento.
       if (!record) {
         if (p.manual)
-          events.push({ date: maxDate(p.dueDate, START_DATE), amount: -p.amount, actual: false });
-        return { ...p, status: payableStatus(p.dueDate) };
+          events.push({ date: maxDate(p.dueDate, today), amount: -p.amount, actual: false });
+        return { ...p, status: payableStatus(p.dueDate, today) };
       }
-      events.push({ date: record.paidDate, amount: -p.amount, actual: true });
+      if (record.paidDate >= balanceFloor)
+        events.push({ date: record.paidDate, amount: -p.amount, actual: true });
       // A conta-base já estava na previsão no vencimento; ao pagar antes, ela sai dessa data.
       if (!p.manual)
-        events.push({ date: maxDate(p.dueDate, START_DATE), amount: p.amount, actual: false });
+        events.push({ date: maxDate(p.dueDate, today), amount: p.amount, actual: false });
       transactions.push({
         id: `pagamento-${p.id}`,
         date: record.paidDate,
@@ -192,7 +200,7 @@ export function applyLedger(
 
   const deltaAt = (i: number) =>
     events
-      .filter((ev) => Math.max(dayIndex(ev.date), 0) <= i)
+      .filter((ev) => Math.max(dayIndex(ev.date, today), 0) <= i)
       .reduce((sum, ev) => sum + ev.amount, 0);
   const actualUntil = (iso: string) =>
     events.filter((ev) => ev.actual && ev.date <= iso).reduce((sum, ev) => sum + ev.amount, 0);
@@ -205,10 +213,10 @@ export function applyLedger(
   const status =
     business.custom || level !== business.status.level ? genericStatus(level) : business.status;
 
-  const todayDelta = actualUntil(START_DATE);
-  const yesterdayDelta = actualUntil(isoAddDays(START_DATE, -1));
+  const todayDelta = actualUntil(today);
+  const yesterdayDelta = actualUntil(isoAddDays(today, -1));
   const history = data.balanceHistory.map(
-    (v, k) => v + actualUntil(isoAddDays(START_DATE, k - (data.balanceHistory.length - 1))),
+    (v, k) => v + actualUntil(isoAddDays(today, k - (data.balanceHistory.length - 1))),
   );
 
   const dailySales = data.dailySales.map((day) => {
@@ -235,7 +243,7 @@ export function applyLedger(
       transactions: [...transactions, ...data.transactions],
       payables,
       receivables: receivables
-        .filter((r) => r.date > START_DATE && dayIndex(r.date) < FORECAST_DAYS + 60)
+        .filter((r) => r.date > today && dayIndex(r.date, today) < FORECAST_DAYS + 60)
         .sort((a, b) => a.date.localeCompare(b.date)),
     },
     changes: own.length + paidMap.size,

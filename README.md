@@ -2,7 +2,7 @@
 
 Protótipo acadêmico de alta fidelidade (**UFSCar Labs · Inovathon**) da **Preflux**, startup independente de previsão de fluxo de caixa e apoio à decisão para pequenos negócios brasileiros (bares e restaurantes, lojas de varejo, mercados de bairro e alimentação).
 
-> **Aviso de transparência:** Demonstração com dados sintéticos. Nenhuma ação financeira, contratação de crédito, antecipação de recebíveis ou integração bancária real é executada.
+> **Aviso de transparência:** Demonstração com dados sintéticos. Os quatro negócios de exemplo usam uma data de referência fixa (15/09/2026); o negócio criado no onboarding ("Meu negócio") usa a data real do dispositivo, com vendas simuladas a partir do faturamento informado. Nenhuma ação financeira, contratação de crédito, antecipação de recebíveis ou integração bancária real é executada.
 
 ---
 
@@ -94,10 +94,10 @@ Todos os comandos abaixo foram verificados e devem rodar com código `0`:
 # Verificar tipagem TypeScript
 pnpm typecheck
 
-# Executar testes automatizados do frontend, motor, Relatório Executivo PDF, atalhos, curva do servidor, premissas compartilhadas e calendário bancário (16 testes)
+# Executar testes automatizados do frontend, motor, Relatório Executivo PDF, atalhos, curva do servidor, premissas compartilhadas, calendário bancário e data real (17 testes)
 pnpm test
 
-# Executar testes automatizados do backend FastAPI (10 suítes: premissas de custo compartilhadas com o frontend, FEBRABAN, OFX, Auth RLS, Walk-Forward + Monte Carlo 2000, LLM Zero-PII/Guardrails, Alertas WhatsApp e Aferição D+15)
+# Executar testes automatizados do backend FastAPI (11 suítes: data do cliente validada, premissas de custo compartilhadas com o frontend, FEBRABAN, OFX, Auth RLS, Walk-Forward + Monte Carlo 2000, LLM Zero-PII/Guardrails, Alertas WhatsApp e Aferição D+15)
 pnpm test:api
 
 # Executar jobs agendados via CLI (Alertas Matinais WhatsApp e Aferição D+15 do Data Flywheel)

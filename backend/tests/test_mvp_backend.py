@@ -520,5 +520,27 @@ class TestPrefluxMvpBackend(unittest.TestCase):
         self.assertLess(diff, monthly * 2 * 0.06)
 
 
+    def test_client_base_date_is_validated_and_shifts_forecast_window(self) -> None:
+        """A data que o cliente trata como hoje é aceita só na janela do calendário bancário."""
+        from backend.app import _parse_base_date
+
+        self.assertEqual(_parse_base_date("2026-11-11"), date(2026, 11, 11))
+        self.assertIsNone(_parse_base_date(None))
+        self.assertIsNone(_parse_base_date("ontem"))
+        self.assertIsNone(_parse_base_date("2031-01-01"))
+        self.assertIsNone(_parse_base_date("2019-05-05"))
+
+        state = {
+            "name": "Padaria Teste", "segment": "Alimentação", "tenure": "Mais de 2 anos",
+            "initialBalance": 5000.0, "monthlySales": 30000.0, "historyDays": 120,
+            "bills": [{"id": "b1", "label": "Aluguel", "amount": 3000.0, "day": 5}],
+        }
+        res = generate_mvp_forecast(state, base_date=_parse_base_date("2026-11-11"))
+        self.assertEqual(res["forecast"][0]["date"], "2026-11-11")
+        self.assertEqual(len(res["forecast"]), 60)
+        # Sem data do cliente, permanece a data de referência das demonstrações.
+        self.assertEqual(generate_mvp_forecast(state)["forecast"][0]["date"], "2026-09-15")
+
+
 if __name__ == "__main__":
     unittest.main()

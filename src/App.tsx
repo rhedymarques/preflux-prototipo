@@ -17,7 +17,8 @@ import {
 import {
   businesses,
   operationalData,
-  START_DATE,
+  businessToday,
+  localISODate,
   type Business,
   type BusinessId,
   type OptionId,
@@ -105,6 +106,18 @@ export default function App() {
   const [helpOpen, setHelpOpen] = useState(false);
   const [serverForecast, setServerForecast] = useState<ServerForecast | null>(null);
   const [sessionTick, setSessionTick] = useState(0);
+  // "Meu negócio" usa a data real do dispositivo; a conferência periódica cobre a virada do dia
+  // com o app aberto. As demonstrações seguem na data de referência fixa.
+  const [realToday, setRealToday] = useState(() => localISODate());
+  useEffect(() => {
+    const check = () => setRealToday((cur) => (cur === localISODate() ? cur : localISODate()));
+    const id = window.setInterval(check, 60_000);
+    document.addEventListener("visibilitychange", check);
+    return () => {
+      window.clearInterval(id);
+      document.removeEventListener("visibilitychange", check);
+    };
+  }, []);
   const [viewMode, setViewMode] = useState<"desktop" | "mobile">(() => {
     if (typeof window !== "undefined") {
       const saved = localStorage.getItem("preflux-view-mode");
@@ -173,17 +186,17 @@ export default function App() {
     let cancelled = false;
     void (async () => {
       await syncCompanyToBackend(customProfile);
-      const next = await fetchServerForecast();
+      const next = await fetchServerForecast(realToday);
       if (!cancelled) setServerForecast(next);
     })();
     return () => {
       cancelled = true;
     };
-  }, [apiOnline, customProfile, sessionTick]);
+  }, [apiOnline, customProfile, sessionTick, realToday]);
 
   const custom = useMemo(
-    () => (customProfile ? buildCustomBusiness(customProfile, serverForecast) : null),
-    [customProfile, serverForecast],
+    () => (customProfile ? buildCustomBusiness(customProfile, serverForecast, realToday) : null),
+    [customProfile, serverForecast, realToday],
   );
   const allBusinesses = useMemo<Business[]>(
     () => (custom ? [...businesses, custom.business] : businesses),
@@ -291,7 +304,7 @@ export default function App() {
     const entry: LedgerEntry = { ...draft, id: `${businessId}-manual-${Date.now()}`, businessId };
     const nextEntries = [entry, ...entries];
     const arrivals = entryArrivals(draft, business.templateId);
-    const later = arrivals.find((a) => a.date > START_DATE);
+    const later = arrivals.find((a) => a.date > businessToday(business));
     const extra = draft.future
       ? `Vence em ${formatShortDate(draft.dueDate!)}`
       : draft.kind === "in" && later
@@ -308,7 +321,10 @@ export default function App() {
   };
 
   const markPaid = (payable: Payable) => {
-    const nextPaid = [...paid, { payableId: payable.id, businessId, paidDate: START_DATE }];
+    const nextPaid = [
+      ...paid,
+      { payableId: payable.id, businessId, paidDate: businessToday(business) },
+    ];
     setPaid(nextPaid);
     showImpact(`${payable.description} paga · Previsão atualizada`, entries, nextPaid);
   };
@@ -321,7 +337,17 @@ export default function App() {
     showImpact("Pagamento desfeito · Previsão atualizada", entries, nextPaid);
   };
 
-  const updateBusinessProfile = (nextProfile: CustomProfile) => {
+  /** Carimba a data do saldo: nova quando o saldo muda, preservada quando só o resto muda. */
+  const withBalanceDate = (next: CustomProfile, previous: CustomProfile | null): CustomProfile => ({
+    ...next,
+    balanceDate:
+      previous?.balanceDate && previous.initialBalance === next.initialBalance
+        ? previous.balanceDate
+        : localISODate(),
+  });
+
+  const updateBusinessProfile = (rawProfile: CustomProfile) => {
+    const nextProfile = withBalanceDate(rawProfile, customProfile);
     setCustomProfile(nextProfile);
     setBusinessId("custom");
     showToast(
@@ -449,7 +475,7 @@ export default function App() {
               key={onboardingKey}
               initialProfile={customProfile}
               onComplete={(profile) => {
-                setCustomProfile(profile);
+                setCustomProfile(withBalanceDate(profile, null));
                 void syncCompanyToBackend(profile);
                 setPaid((records) => records.filter((r) => r.businessId !== "custom"));
                 setBusinessId("custom");
@@ -649,7 +675,7 @@ export default function App() {
                     key={onboardingKey}
                     initialProfile={customProfile}
                     onComplete={(profile) => {
-                      setCustomProfile(profile);
+                      setCustomProfile(withBalanceDate(profile, null));
                       void syncCompanyToBackend(profile);
                       setPaid((records) => records.filter((r) => r.businessId !== "custom"));
                       setBusinessId("custom");

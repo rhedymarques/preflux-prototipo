@@ -99,6 +99,13 @@ export interface Business {
   forecast: ForecastPoint[];
   /** Presente quando a curva veio do motor do servidor (Walk-Forward + Monte Carlo). */
   forecastSource?: ForecastSource;
+  /**
+   * Dia que este negócio trata como "hoje" (ISO). Ausente nos negócios de demonstração, que ficam
+   * na data de referência fixa `START_DATE`; o negócio personalizado usa a data real.
+   */
+  today?: string;
+  /** Data em que o saldo inicial foi informado; lançamentos anteriores a ela já estão nesse saldo. */
+  balanceDate?: string;
 }
 
 export type PaymentMethod =
@@ -160,7 +167,20 @@ export interface OperationalData {
 // Gerador determinístico da série de caixa
 // ---------------------------------------------------------------------------
 
+/** Data de referência fixa dos negócios de demonstração (dados sintéticos calibrados para ela). */
 export const START_DATE = "2026-09-15";
+
+/** "Hoje" de um negócio: a data real no negócio personalizado, a de referência nas demonstrações. */
+export const businessToday = (business: { today?: string }): string =>
+  business.today ?? START_DATE;
+
+/** Data local do dispositivo em ISO (YYYY-MM-DD), sem deslocamento de fuso. */
+export function localISODate(now: Date = new Date()): string {
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, "0");
+  const d = String(now.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
 export const FORECAST_DAYS = 60;
 
 export interface Scheduled {
@@ -208,7 +228,7 @@ export function addDays(iso: string, days: number) {
 export const isoAddDays = (iso: string, days: number) =>
   addDays(iso, days).toISOString().slice(0, 10);
 
-export function generateSeries(p: SeriesParams): ForecastPoint[] {
+export function generateSeries(p: SeriesParams, today: string = START_DATE): ForecastPoint[] {
   const rand = mulberry32(p.seed);
   const points: ForecastPoint[] = [];
   let balance = p.start;
@@ -216,14 +236,14 @@ export function generateSeries(p: SeriesParams): ForecastPoint[] {
   // Com calendário bancário, os boletos já chegam deslocados para o dia útil efetivo.
   const shiftedBills = new Map<string, number>();
   if (banking) {
-    const end = isoAddDays(START_DATE, FORECAST_DAYS - 1);
-    scheduledOccurrences(p.scheduled, isoAddDays(START_DATE, -6), end, true).forEach((o) =>
+    const end = isoAddDays(today, FORECAST_DAYS - 1);
+    scheduledOccurrences(p.scheduled, isoAddDays(today, -6), end, true).forEach((o) =>
       shiftedBills.set(o.date, (shiftedBills.get(o.date) ?? 0) + o.amount),
     );
   }
   let pendingCard = 0;
   for (let i = 0; i < FORECAST_DAYS; i++) {
-    const d = addDays(START_DATE, i);
+    const d = addDays(today, i);
     const iso = d.toISOString().slice(0, 10);
     const dom = d.getUTCDate();
     const wd = d.getUTCDay();
@@ -868,12 +888,17 @@ export const PAYMENT_METHODS: PaymentMethod[] = [
 
 const seeds: Record<BaseBusinessId, number> = { bar: 101, loja: 202, mercado: 303, cafe: 404 };
 
-function makeDailySales(templateId: BaseBusinessId, monthly: number, seed: number): DailySale[] {
+function makeDailySales(
+  templateId: BaseBusinessId,
+  monthly: number,
+  seed: number,
+  today: string,
+): DailySale[] {
   const rand = mulberry32(seed);
   const base = monthly / 30;
   const ticket = templateId === "loja" ? 186 : templateId === "mercado" ? 48 : 42;
   return Array.from({ length: 30 }, (_, i) => {
-    const date = addDays(START_DATE, i - 29);
+    const date = addDays(today, i - 29);
     const weekend = [0, 6].includes(date.getUTCDay())
       ? templateId === "loja"
         ? 1.32
@@ -887,6 +912,9 @@ function makeDailySales(templateId: BaseBusinessId, monthly: number, seed: numbe
     };
   });
 }
+
+/** Quantos dias para trás a agenda de contas é listada no Caixa. */
+export const PAYABLES_HISTORY_DAYS = 14;
 
 /**
  * Ocorrências da agenda de contas entre duas datas (inclusive).
@@ -934,10 +962,17 @@ export function makeOperationalData(input: {
   pending: PendingBill[];
   balanceChange: number;
   seed: number;
+  /** "Hoje" do negócio; por padrão, a data de referência das demonstrações. */
+  today?: string;
+  /**
+   * Data do saldo informado (negócio personalizado). Contas da agenda vencidas desde então e ainda
+   * não baixadas aparecem como atrasadas, em vez de serem dadas como pagas.
+   */
+  balanceDate?: string;
 }): OperationalData {
   const { id, templateId, params, forecast } = input;
-  const today = START_DATE;
-  const historyStart = isoAddDays(today, -14);
+  const today = input.today ?? START_DATE;
+  const historyStart = isoAddDays(today, -PAYABLES_HISTORY_DAYS);
   const end = isoAddDays(today, FORECAST_DAYS - 1);
   const occurrences = scheduledOccurrences(
     params.scheduled,
@@ -945,7 +980,7 @@ export function makeOperationalData(input: {
     end,
     !!params.bankingCalendar,
   );
-  const dailySales = makeDailySales(templateId, input.monthlySales, input.seed);
+  const dailySales = makeDailySales(templateId, input.monthlySales, input.seed, today);
   const todaySales = dailySales.at(-1)?.total ?? 0;
   const profile = paymentProfiles[templateId];
   const share = (m: PaymentMethod) => profile[m] ?? 0;
@@ -965,8 +1000,18 @@ export function makeOperationalData(input: {
         description: o.label,
         dueDate: o.date,
         amount: -o.amount,
-        status: o.date < today ? "paid" : o.date === today ? "today" : "upcoming",
-        paidDate: o.date < today ? o.date : undefined,
+        status:
+          o.date < today
+            ? input.balanceDate && o.date >= input.balanceDate
+              ? "overdue"
+              : "paid"
+            : o.date === today
+              ? "today"
+              : "upcoming",
+        paidDate:
+          o.date < today && !(input.balanceDate && o.date >= input.balanceDate)
+            ? o.date
+            : undefined,
       })),
     {
       id: `${id}-internet`,

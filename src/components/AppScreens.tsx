@@ -25,7 +25,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import {
-  START_DATE,
+  businessToday,
   isoAddDays,
   type BaseBusinessId,
   type Business,
@@ -61,6 +61,7 @@ import {
   DiagnosisBadge,
   Eyebrow,
   SectionTitle,
+  StaleBalanceNotice,
   StatusBadge,
   SyntheticFooter,
   statusStyles,
@@ -126,6 +127,7 @@ export function DashboardScreen({
   onForecast,
   onRegister,
 }: SharedProps & { onForecast: () => void; onRegister: (preset: EntryPreset) => void }) {
+  const today = businessToday(business);
   const commitments = data.payables.filter((p) => p.status !== "paid").slice(0, 3);
   const receivables = data.receivables.slice(0, 2);
   const summary = useMemo(() => summarize(business.forecast), [business.forecast]);
@@ -156,6 +158,8 @@ export function DashboardScreen({
           <BusinessSelect value={business.id} onChange={onBusinessChange} />
         </div>
       </header>
+
+      <StaleBalanceNotice today={business.today} balanceDate={business.balanceDate} />
 
       {/* Grid superior de 3 colunas no desktop */}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-3 lg:gap-5">
@@ -206,7 +210,7 @@ export function DashboardScreen({
             </svg>
           </div>
           <div className="mt-2 flex justify-between text-[10px] text-muted">
-            <span>{dateBR(isoAddDays(START_DATE, -(history.length - 1)))}</span>
+            <span>{dateBR(isoAddDays(today, -(history.length - 1)))}</span>
             <span>Hoje</span>
           </div>
         </Card>
@@ -371,6 +375,7 @@ export function SalesScreen({
   onRegister,
   data,
 }: SharedProps & { onRegister: () => void }) {
+  const today = businessToday(business);
   const [period, setPeriod] = useState<1 | 7 | 30>(7);
   const [activeBar, setActiveBar] = useState<number | null>(null);
   useEffect(() => {
@@ -456,7 +461,7 @@ export function SalesScreen({
               {inspectedDay && (
                 <p className="rounded-lg bg-surface-2 px-2.5 py-1 text-[11px] font-medium text-ink">
                   <span className="font-semibold text-primary-strong">
-                    {inspectedDay.date === START_DATE ? "Hoje" : dateBR(inspectedDay.date)}
+                    {inspectedDay.date === today ? "Hoje" : dateBR(inspectedDay.date)}
                   </span>
                   {" · "}
                   <span className="font-bold tabular-nums">{formatBRL(inspectedDay.total)}</span>
@@ -656,11 +661,14 @@ export function CashScreen({
   /** Avisa que o pedido de abertura foi atendido, para não reabrir a janela ao voltar à aba. */
   onOpenHandled?: () => void;
 }) {
+  const today = businessToday(business);
   const [sheet, setSheet] = useState(false);
   const [sheetPreset, setSheetPreset] = useState<EntryPreset>("entry");
   const [payableTab, setPayableTab] = useState<"open" | "paid">("open");
   const [txFilter, setTxFilter] = useState<"all" | "in" | "out">("all");
-  const [date, setDate] = useState(START_DATE);
+  const [date, setDate] = useState(today);
+  // Se o dia virar (ou o negócio mudar) enquanto a tela está aberta, volta para o novo "hoje".
+  useEffect(() => setDate(today), [today]);
   const [period, setPeriod] = useState<1 | 7 | 14>(1);
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState<"recent" | "high" | "low">("recent");
@@ -674,8 +682,8 @@ export function CashScreen({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [openRequest]);
 
-  const firstDay = isoAddDays(START_DATE, -13);
-  const lastDay = isoAddDays(START_DATE, 59);
+  const firstDay = isoAddDays(today, -13);
+  const lastDay = isoAddDays(today, 59);
   const periodStart = isoAddDays(date, -(period - 1));
   const day = data.transactions.filter((t) => t.date >= periodStart && t.date <= date);
   const needle = normalizeText(query.trim());
@@ -695,7 +703,7 @@ export function CashScreen({
     );
   const rangeLabel =
     period === 1
-      ? date === START_DATE
+      ? date === today
         ? "Hoje"
         : formatDayLabel(date)
       : `${dateBR(periodStart)} a ${dateBR(date)}`;
@@ -707,7 +715,7 @@ export function CashScreen({
           .filter((p) => p.status === "paid")
           .sort((a, b) => (b.paidDate ?? b.dueDate).localeCompare(a.paidDate ?? a.dueDate))
       : data.payables.filter((p) => p.status !== "paid");
-  const isToday = date === START_DATE;
+  const isToday = date === today;
   const openTotal = data.payables
     .filter((p) => p.status !== "paid")
     .reduce((sum, p) => sum + p.amount, 0);
@@ -725,7 +733,7 @@ export function CashScreen({
         setDate((d) => (d > firstDay ? isoAddDays(d, -1) : d));
       else if (e.key === "ArrowRight" && !arrowsTaken)
         setDate((d) => (d < lastDay ? isoAddDays(d, 1) : d));
-      else if (e.key.toLowerCase() === "t") setDate(START_DATE);
+      else if (e.key.toLowerCase() === "t") setDate(today);
       else if (e.key === "/") searchRef.current?.focus();
       else return;
       e.preventDefault();
@@ -818,7 +826,7 @@ export function CashScreen({
       {!isToday && (
         <button
           type="button"
-          onClick={() => setDate(START_DATE)}
+          onClick={() => setDate(today)}
           className="-mt-2 min-h-11 text-xs font-semibold text-primary"
         >
           Voltar para hoje
@@ -1097,6 +1105,7 @@ export function CashScreen({
           key={sheetPreset}
           preset={sheetPreset}
           templateId={business.templateId}
+          today={today}
           onClose={() => setSheet(false)}
           onSave={(draft) => {
             onSave(draft);
@@ -1193,23 +1202,25 @@ const fieldClass =
 function NewEntry({
   preset,
   templateId,
+  today,
   onClose,
   onSave,
 }: {
   preset: EntryPreset;
   templateId: BaseBusinessId;
+  today: string;
   onClose: () => void;
   onSave: (draft: LedgerDraft) => void;
 }) {
   const [kind, setKind] = useState<EntryKind>(preset === "bill" ? "out" : "in");
   const [value, setValue] = useState("");
-  const [date, setDate] = useState(START_DATE);
+  const [date, setDate] = useState(today);
   const [description, setDescription] = useState("");
   const [category, setCategory] = useState(preset === "bill" ? "Fornecedor" : "Vendas");
   const [payment, setPayment] = useState(preset === "bill" ? "Boleto" : "Pix");
   const [installments, setInstallments] = useState(3);
   const [future, setFuture] = useState(preset === "bill");
-  const [dueDate, setDueDate] = useState(isoAddDays(START_DATE, 7));
+  const [dueDate, setDueDate] = useState(isoAddDays(today, 7));
   const [error, setError] = useState("");
   const switchKindRef = useRef<(next: EntryKind) => void>(() => {});
 
@@ -1243,7 +1254,7 @@ function NewEntry({
   const draft: LedgerDraft = {
     kind,
     amount,
-    date: isFuture ? START_DATE : date,
+    date: isFuture ? today : date,
     description:
       description.trim() ||
       (kind === "in" ? (category === "Vendas" ? "Venda registrada" : category) : category),
@@ -1368,8 +1379,8 @@ function NewEntry({
               <input
                 type="date"
                 value={date}
-                min={isoAddDays(START_DATE, -13)}
-                max={isoAddDays(START_DATE, 59)}
+                min={isoAddDays(today, -13)}
+                max={isoAddDays(today, 59)}
                 onChange={(e) => e.target.value && setDate(e.target.value)}
                 className={fieldClass}
               />
@@ -1435,8 +1446,8 @@ function NewEntry({
             <input
               type="date"
               value={dueDate}
-              min={START_DATE}
-              max={isoAddDays(START_DATE, 59)}
+              min={today}
+              max={isoAddDays(today, 59)}
               onChange={(e) => e.target.value && setDueDate(e.target.value)}
               className={fieldClass}
             />

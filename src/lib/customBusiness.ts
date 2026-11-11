@@ -1,7 +1,10 @@
 import {
   FORECAST_DAYS,
+  PAYABLES_HISTORY_DAYS,
   START_DATE,
   businesses,
+  isoAddDays,
+  scheduledOccurrences,
   generateSeries,
   getOptionContent,
   makeOperationalData,
@@ -47,6 +50,8 @@ export interface CustomProfile {
   encumberedReceivablesPct?: number;
   historyDays?: number;
   coverageMode?: "sales_only" | "full_cash";
+  /** Data (ISO) em que `initialBalance` foi informado. Sem ela, vale o dia em que a curva é montada. */
+  balanceDate?: string;
   bills: CustomBill[];
 }
 
@@ -70,9 +75,12 @@ export function segmentDefaults(segment: CustomProfile["segment"]) {
 }
 
 /** A curva do servidor só é usada se tiver os 60 dias a partir da data de referência e faixas coerentes. */
-export function isUsableForecast(points: ForecastPoint[] | undefined | null): boolean {
+export function isUsableForecast(
+  points: ForecastPoint[] | undefined | null,
+  today: string = START_DATE,
+): boolean {
   if (!Array.isArray(points) || points.length !== FORECAST_DAYS) return false;
-  if (points[0].date !== START_DATE) return false;
+  if (points[0].date !== today) return false;
   return points.every(
     (p) =>
       typeof p.date === "string" &&
@@ -98,6 +106,11 @@ export function buildCustomBusiness(
   profile: CustomProfile,
   /** Curva calculada pelo motor do servidor; quando válida, substitui a série sintética local. */
   server?: { points: ForecastPoint[]; source: ForecastSource } | null,
+  /**
+   * Dia tratado como "hoje". O app passa a data real; o padrão (data de referência das
+   * demonstrações) mantém testes e relatórios determinísticos.
+   */
+  today: string = START_DATE,
 ): {
   business: Business;
   data: OperationalData;
@@ -142,8 +155,32 @@ export function buildCustomBusiness(
       amount: -b.amount,
     })),
   };
-  const fromServer = !!server && isUsableForecast(server.points);
-  const forecast = fromServer ? server!.points : generateSeries(params);
+  // O saldo informado vale para `balanceDate`. Contas da agenda que venceram desde então e ainda
+  // não foram baixadas seguem a convenção das demonstrações: aparecem como atrasadas no Caixa e a
+  // previsão considera que saem hoje. Só entram as que o Caixa lista (últimos 14 dias).
+  const balanceDate =
+    profile.balanceDate && profile.balanceDate <= today ? profile.balanceDate : today;
+  const overdueFrom =
+    balanceDate > isoAddDays(today, -PAYABLES_HISTORY_DAYS)
+      ? balanceDate
+      : isoAddDays(today, -PAYABLES_HISTORY_DAYS);
+  const overdueTotal =
+    balanceDate < today
+      ? scheduledOccurrences(params.scheduled, overdueFrom, isoAddDays(today, -1), true)
+          .filter((o) => o.date < today)
+          .reduce((sum, o) => sum - o.amount, 0)
+      : 0;
+  params.start = startBalance - overdueTotal;
+
+  const fromServer = !!server && isUsableForecast(server.points, today);
+  const forecast = fromServer
+    ? server!.points.map((p) => ({
+        ...p,
+        central: p.central - overdueTotal,
+        lower: p.lower - overdueTotal,
+        upper: p.upper - overdueTotal,
+      }))
+    : generateSeries(params, today);
   const summary = summarize(forecast);
   const level = levelOf(forecast);
   const largest = [...bills].sort((a, b) => b.amount - a.amount)[0];
@@ -249,6 +286,8 @@ export function buildCustomBusiness(
     },
     forecast,
     forecastSource: fromServer ? server!.source : undefined,
+    today,
+    balanceDate,
   };
   business.suggestion.headline = getOptionContent(recommended, business).title;
 
@@ -262,6 +301,8 @@ export function buildCustomBusiness(
     pending: [],
     balanceChange: 0,
     seed: 909,
+    today,
+    balanceDate,
   });
   return { business, data };
 }
