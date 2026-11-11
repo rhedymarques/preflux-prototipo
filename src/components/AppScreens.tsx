@@ -141,183 +141,223 @@ export function DashboardScreen({
   const change = Math.round(data.balanceChange);
 
   return (
-    <div className="space-y-4 px-4 pb-8 pt-5">
-      <header>
-        <Eyebrow>Resumo do dia</Eyebrow>
-        <h1 className="mt-1 text-[27px] font-bold tracking-tight text-ink">
-          Bom dia{data.owner ? `, ${data.owner}` : "!"}
-        </h1>
-        <p className="mt-1 text-sm text-muted">Aqui está o movimento de {business.name}.</p>
+    <div className="space-y-4 px-4 pb-8 pt-5 md:space-y-6 md:px-0">
+      <header className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+        <div>
+          <Eyebrow>Resumo do dia</Eyebrow>
+          <h1 className="mt-1 text-[27px] font-bold tracking-tight text-ink">
+            Bom dia{data.owner ? `, ${data.owner}` : "!"}
+          </h1>
+          <p className="mt-1 text-sm text-muted">Aqui está o movimento de {business.name}.</p>
+        </div>
+        <div className="lg:hidden">
+          <BusinessSelect value={business.id} onChange={onBusinessChange} />
+        </div>
       </header>
-      <BusinessSelect value={business.id} onChange={onBusinessChange} />
 
-      <Card labelledBy="saldo-hoje">
-        <div className="flex items-start justify-between">
+      {/* Grid superior de 3 colunas no desktop */}
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-3 lg:gap-5">
+        <Card labelledBy="saldo-hoje" className="flex flex-col justify-between">
           <div>
-            <Eyebrow>Saldo hoje</Eyebrow>
-            <h2
-              id="saldo-hoje"
-              className={`mt-1 text-[28px] font-bold tabular-nums ${data.currentBalance < 0 ? "text-risk" : "text-ink"}`}
-            >
-              {formatBRL(data.currentBalance)}
-            </h2>
-            <p
-              className={`mt-1 text-xs font-semibold ${change > 0 ? "text-ok" : change < 0 ? "text-risk" : "text-muted"}`}
-            >
-              {change === 0
-                ? "Sem variação desde ontem"
-                : `${change > 0 ? "↑ Subiu" : "↓ Caiu"} ${formatBRL(Math.abs(change))} desde ontem`}
-            </p>
-          </div>
-          <span className="grid size-11 place-items-center rounded-2xl bg-surface-3 text-primary">
-            <WalletCards className="size-5" aria-hidden />
-          </span>
-        </div>
-        <svg
-          viewBox="0 0 280 78"
-          className="mt-4 h-20 w-full"
-          role="img"
-          aria-label={`Saldo dos últimos sete dias, de ${formatBRL(history[0])} a ${formatBRL(history.at(-1) ?? 0)}`}
-        >
-          <defs>
-            <linearGradient id="home-fill" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0" stopColor="#0877B7" stopOpacity=".25" />
-              <stop offset="1" stopColor="#0877B7" stopOpacity="0" />
-            </linearGradient>
-          </defs>
-          <polyline points={`0,78 ${points} 280,78`} fill="url(#home-fill)" stroke="none" />
-          <polyline
-            points={points}
-            fill="none"
-            stroke="#0877B7"
-            strokeWidth="3"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
-        </svg>
-        <div className="flex justify-between text-[10px] text-muted">
-          <span>{dateBR(isoAddDays(START_DATE, -(history.length - 1)))}</span>
-          <span>Hoje</span>
-        </div>
-      </Card>
-
-      <section
-        aria-labelledby="alerta-title"
-        className={`rounded-[20px] border p-4 ${statusStyle.ring} ${statusStyle.bg}`}
-      >
-        <div className="flex items-center justify-between gap-2">
-          <Eyebrow className={statusStyle.text}>Olhar à frente</Eyebrow>
-          <StatusBadge level={business.status.level} />
-        </div>
-        <div className="mt-2.5 flex gap-3">
-          <span
-            className={`grid size-10 shrink-0 place-items-center rounded-xl bg-white/80 ${statusStyle.text}`}
-          >
-            <statusStyle.Icon className="size-5" aria-hidden />
-          </span>
-          <div className="min-w-0 flex-1">
-            <h2 id="alerta-title" className="text-[16px] font-semibold leading-snug text-ink">
-              {healthy
-                ? "Caixa saudável nos próximos 60 dias"
-                : business.status.level === "risk"
-                  ? `Caixa com risco de ficar negativo perto de ${dateBR(summary.min.date)}`
-                  : `Seu caixa pode ficar apertado perto de ${dateBR(summary.min.date)}`}
-            </h2>
-            <p className="mt-1 text-xs text-ink/75">
-              Menor saldo previsto:{" "}
-              <span
-                className={`font-semibold tabular-nums ${summary.min.central < 0 ? "text-risk" : "text-ink"}`}
-              >
-                {formatBRL(summary.min.central)}
-              </span>{" "}
-              · Sugestão: <span className="font-semibold">{business.suggestion.headline}</span>
-            </p>
-            <button
-              onClick={onForecast}
-              className="mt-2 inline-flex min-h-11 items-center gap-1 text-sm font-semibold text-primary"
-            >
-              Ver previsão e medidas <ArrowRight className="size-4" aria-hidden />
-            </button>
-          </div>
-        </div>
-        <DiagnosisBadge
-          templateId={business.templateId}
-          level={business.status.level}
-          lowHistory={business.lowHistory}
-        />
-      </section>
-
-      <section aria-labelledby="atalhos-title">
-        <Eyebrow>Atalhos</Eyebrow>
-        <h2 id="atalhos-title" className="sr-only">
-          Atalhos rápidos
-        </h2>
-        <div className="mt-2 grid grid-cols-3 gap-2">
-          {(
-            [
-              { Icon: ShoppingBag, label: "Registrar venda", action: () => onRegister("sale") },
-              {
-                Icon: ReceiptText,
-                label: "Registrar conta a pagar",
-                action: () => onRegister("bill"),
-              },
-              { Icon: TrendingUp, label: "Ver previsão", action: onForecast },
-            ] as { Icon: LucideIcon; label: string; action: () => void }[]
-          ).map(({ Icon, label, action }) => (
-            <button
-              key={label}
-              onClick={action}
-              className="flex min-h-[96px] flex-col items-start justify-between rounded-2xl border border-line bg-white p-3 text-left shadow-card transition hover:border-primary/40"
-            >
-              <Icon className="size-5 text-primary" aria-hidden />
-              <span className="text-xs font-semibold leading-snug text-ink">{label}</span>
-            </button>
-          ))}
-        </div>
-      </section>
-
-      <Card labelledBy="compromissos-title">
-        <Eyebrow>Próximos compromissos</Eyebrow>
-        <SectionTitle id="compromissos-title">O que entra e o que sai</SectionTitle>
-        <ul className="mt-3 divide-y divide-line">
-          {commitments.map((item) => (
-            <li key={item.id} className="flex items-center gap-3 py-3">
-              <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-risk-soft text-risk">
-                <ArrowUpRight className="size-4" aria-hidden />
-              </span>
-              <div className="min-w-0 flex-1">
-                <p className="truncate text-sm font-semibold text-ink">{item.description}</p>
-                <p className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-muted">
-                  {dateBR(item.dueDate)} <StatusPill status={item.status} />
+            <div className="flex items-start justify-between">
+              <div>
+                <Eyebrow>Saldo hoje</Eyebrow>
+                <h2
+                  id="saldo-hoje"
+                  className={`mt-1 text-[28px] font-bold tabular-nums ${data.currentBalance < 0 ? "text-risk" : "text-ink"}`}
+                >
+                  {formatBRL(data.currentBalance)}
+                </h2>
+                <p
+                  className={`mt-1 text-xs font-semibold ${change > 0 ? "text-ok" : change < 0 ? "text-risk" : "text-muted"}`}
+                >
+                  {change === 0
+                    ? "Sem variação desde ontem"
+                    : `${change > 0 ? "↑ Subiu" : "↓ Caiu"} ${formatBRL(Math.abs(change))} desde ontem`}
                 </p>
               </div>
-              <span className="text-sm font-semibold tabular-nums text-ink">
-                − {formatBRL(item.amount)}
+              <span className="grid size-11 place-items-center rounded-2xl bg-surface-3 text-primary">
+                <WalletCards className="size-5" aria-hidden />
               </span>
-            </li>
-          ))}
-          {!commitments.length && (
-            <li className="py-3 text-sm text-muted">Nenhuma conta em aberto.</li>
-          )}
-          {receivables.map((item) => (
-            <li key={`${item.description}-${item.date}`} className="flex items-center gap-3 py-3">
-              <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-ok-soft text-ok">
-                <ArrowDownLeft className="size-4" aria-hidden />
+            </div>
+            <svg
+              viewBox="0 0 280 78"
+              className="mt-4 h-20 w-full"
+              role="img"
+              aria-label={`Saldo dos últimos sete dias, de ${formatBRL(history[0])} a ${formatBRL(history.at(-1) ?? 0)}`}
+            >
+              <defs>
+                <linearGradient id="home-fill" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0" stopColor="#0877B7" stopOpacity=".25" />
+                  <stop offset="1" stopColor="#0877B7" stopOpacity="0" />
+                </linearGradient>
+              </defs>
+              <polyline points={`0,78 ${points} 280,78`} fill="url(#home-fill)" stroke="none" />
+              <polyline
+                points={points}
+                fill="none"
+                stroke="#0877B7"
+                strokeWidth="3"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </svg>
+          </div>
+          <div className="mt-2 flex justify-between text-[10px] text-muted">
+            <span>{dateBR(isoAddDays(START_DATE, -(history.length - 1)))}</span>
+            <span>Hoje</span>
+          </div>
+        </Card>
+
+        <section
+          aria-labelledby="alerta-title"
+          className={`flex flex-col justify-between rounded-[20px] border p-4 ${statusStyle.ring} ${statusStyle.bg}`}
+        >
+          <div>
+            <div className="flex items-center justify-between gap-2">
+              <Eyebrow className={statusStyle.text}>Olhar à frente</Eyebrow>
+              <StatusBadge level={business.status.level} />
+            </div>
+            <div className="mt-2.5 flex gap-3">
+              <span
+                className={`grid size-10 shrink-0 place-items-center rounded-xl bg-white/80 ${statusStyle.text}`}
+              >
+                <statusStyle.Icon className="size-5" aria-hidden />
               </span>
               <div className="min-w-0 flex-1">
-                <p className="truncate text-sm font-semibold text-ink">{item.description}</p>
-                <p className="text-xs text-muted">{dateBR(item.date)} · a receber</p>
+                <h2 id="alerta-title" className="text-[16px] font-semibold leading-snug text-ink">
+                  {healthy
+                    ? "Caixa saudável nos próximos 60 dias"
+                    : business.status.level === "risk"
+                      ? `Caixa com risco de ficar negativo perto de ${dateBR(summary.min.date)}`
+                      : `Seu caixa pode ficar apertado perto de ${dateBR(summary.min.date)}`}
+                </h2>
+                <p className="mt-1 text-xs text-ink/75">
+                  Menor saldo previsto:{" "}
+                  <span
+                    className={`font-semibold tabular-nums ${summary.min.central < 0 ? "text-risk" : "text-ink"}`}
+                  >
+                    {formatBRL(summary.min.central)}
+                  </span>{" "}
+                  · Sugestão: <span className="font-semibold">{business.suggestion.headline}</span>
+                </p>
+                <button
+                  onClick={onForecast}
+                  className="mt-2 inline-flex min-h-11 items-center gap-1 text-sm font-semibold text-primary"
+                >
+                  Ver previsão e medidas <ArrowRight className="size-4" aria-hidden />
+                </button>
               </div>
-              <span className="text-sm font-semibold tabular-nums text-ok">
-                + {formatBRL(item.amount)}
-              </span>
-            </li>
-          ))}
-        </ul>
-      </Card>
-      <p className="rounded-xl bg-surface-2 px-3 py-2.5 text-center text-xs text-muted">
-        Dados atualizados há 2 h · Fonte: maquininha (simulada)
-      </p>
+            </div>
+          </div>
+          <DiagnosisBadge
+            templateId={business.templateId}
+            level={business.status.level}
+            lowHistory={business.lowHistory}
+          />
+        </section>
+
+        <section aria-labelledby="atalhos-title" className="flex flex-col justify-between">
+          <Card labelledBy="atalhos-title" className="h-full">
+            <Eyebrow>Ações Rápidas</Eyebrow>
+            <h2 id="atalhos-title" className="text-base font-bold text-ink">
+              Lançamentos & Previsão
+            </h2>
+            <div className="mt-3 grid grid-cols-1 sm:grid-cols-3 lg:grid-cols-1 gap-2">
+              {(
+                [
+                  { Icon: ShoppingBag, label: "Registrar venda", action: () => onRegister("sale") },
+                  {
+                    Icon: ReceiptText,
+                    label: "Registrar conta a pagar",
+                    action: () => onRegister("bill"),
+                  },
+                  { Icon: TrendingUp, label: "Ver projeção 60 dias", action: onForecast },
+                ] as { Icon: LucideIcon; label: string; action: () => void }[]
+              ).map(({ Icon, label, action }) => (
+                <button
+                  key={label}
+                  onClick={action}
+                  className="flex items-center gap-3 rounded-xl border border-line bg-surface p-2.5 text-left transition hover:border-primary/40 hover:bg-surface-2"
+                >
+                  <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-surface-3 text-primary">
+                    <Icon className="size-4" aria-hidden />
+                  </span>
+                  <span className="text-xs font-semibold text-ink">{label}</span>
+                </button>
+              ))}
+            </div>
+          </Card>
+        </section>
+      </div>
+
+      {/* Grid inferior com compromissos e resumo */}
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 lg:gap-5">
+        <Card labelledBy="compromissos-title">
+          <Eyebrow>Próximos compromissos</Eyebrow>
+          <SectionTitle id="compromissos-title">O que entra e o que sai</SectionTitle>
+          <ul className="mt-3 divide-y divide-line">
+            {commitments.map((item) => (
+              <li key={item.id} className="flex items-center gap-3 py-3">
+                <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-risk-soft text-risk">
+                  <ArrowUpRight className="size-4" aria-hidden />
+                </span>
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-sm font-semibold text-ink">{item.description}</p>
+                  <p className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-muted">
+                    {dateBR(item.dueDate)} <StatusPill status={item.status} />
+                  </p>
+                </div>
+                <span className="text-sm font-semibold tabular-nums text-ink">
+                  − {formatBRL(item.amount)}
+                </span>
+              </li>
+            ))}
+            {!commitments.length && (
+              <li className="py-3 text-sm text-muted">Nenhuma conta em aberto.</li>
+            )}
+            {receivables.map((item) => (
+              <li key={`${item.description}-${item.date}`} className="flex items-center gap-3 py-3">
+                <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-ok-soft text-ok">
+                  <ArrowDownLeft className="size-4" aria-hidden />
+                </span>
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-sm font-semibold text-ink">{item.description}</p>
+                  <p className="text-xs text-muted">{dateBR(item.date)} · a receber</p>
+                </div>
+                <span className="text-sm font-semibold tabular-nums text-ok">
+                  + {formatBRL(item.amount)}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </Card>
+
+        <Card labelledBy="ciclo-caixa-title">
+          <Eyebrow>Ciclo Financeiro</Eyebrow>
+          <SectionTitle id="ciclo-caixa-title">Prazos de recebimento</SectionTitle>
+          <p className="mt-1 text-xs text-muted">
+            Intervalo entre o momento da venda e o dinheiro cair na conta da empresa.
+          </p>
+          <div className="mt-4 space-y-2.5">
+            {[
+              { label: "Pix", time: "Imediato (D+0)", tone: "text-ok", bg: "bg-ok-soft" },
+              { label: "Cartão de Débito", time: "1 dia útil (D+1)", tone: "text-primary", bg: "bg-surface-2" },
+              { label: "Cartão de Crédito à Vista", time: "30 dias (D+30)", tone: "text-warn", bg: "bg-warn-soft" },
+              { label: "Cartão Parcelado", time: "30 a 90 dias conforme parcelas", tone: "text-ink", bg: "bg-surface-2" },
+            ].map((c) => (
+              <div key={c.label} className="flex items-center justify-between rounded-xl border border-line p-2.5 text-xs">
+                <span className="font-semibold text-ink">{c.label}</span>
+                <span className={`rounded-lg px-2 py-0.5 font-semibold ${c.tone} ${c.bg}`}>{c.time}</span>
+              </div>
+            ))}
+          </div>
+          <p className="mt-3 rounded-xl bg-surface-2 px-3 py-2 text-center text-[11px] text-muted">
+            Dados atualizados há 2 h · Fonte: maquininha conciliada
+          </p>
+        </Card>
+      </div>
+
       <SyntheticFooter />
     </div>
   );
@@ -359,14 +399,19 @@ export function SalesScreen({
   const periodFactor = Math.max(0.5, total / Math.max(baseDayTotal, 1));
 
   return (
-    <div className="relative space-y-4 px-4 pb-24 pt-5">
-      <header>
-        <Eyebrow>Vendas</Eyebrow>
-        <h1 className="mt-1 text-[27px] font-bold tracking-tight text-ink">
-          Como você está vendendo
-        </h1>
+    <div className="relative space-y-4 px-4 pb-24 pt-5 md:space-y-6 md:px-0">
+      <header className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+        <div>
+          <Eyebrow>Vendas</Eyebrow>
+          <h1 className="mt-1 text-[27px] font-bold tracking-tight text-ink">
+            Como você está vendendo
+          </h1>
+        </div>
+        <div className="lg:hidden">
+          <BusinessSelect value={business.id} onChange={onBusinessChange} />
+        </div>
       </header>
-      <BusinessSelect value={business.id} onChange={onBusinessChange} />
+
       <div
         className="grid grid-cols-3 gap-1 rounded-full bg-surface-3/70 p-1"
         role="radiogroup"
@@ -390,172 +435,185 @@ export function SalesScreen({
           </button>
         ))}
       </div>
-      <div className="grid grid-cols-3 gap-2">
+
+      <div className="grid grid-cols-3 gap-2 lg:gap-4">
         <Kpi label="Total vendido" value={formatBRL(total)} change={variation} />
         <Kpi label="Nº de vendas" value={String(count)} change={pct(count, previousCount)} />
         <Kpi label="Ticket médio" value={formatBRL(ticket)} change={pct(ticket, previousTicket)} />
       </div>
-      <Card labelledBy="vendas-dia">
-        <div className="flex flex-wrap items-baseline justify-between gap-2">
-          <div>
-            <Eyebrow>Ritmo de vendas</Eyebrow>
-            <SectionTitle id="vendas-dia">Vendas por dia</SectionTitle>
-          </div>
-          {inspectedDay && (
-            <p className="rounded-lg bg-surface-2 px-2.5 py-1 text-[11px] font-medium text-ink">
-              <span className="font-semibold text-primary-strong">
-                {inspectedDay.date === START_DATE ? "Hoje" : dateBR(inspectedDay.date)}
-              </span>
-              {" · "}
-              <span className="font-bold tabular-nums">{formatBRL(inspectedDay.total)}</span>
-              {" · "}
-              <span className="text-muted">{inspectedDay.count} vendas</span>
+
+      {/* Grid de 2 colunas no desktop */}
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 lg:gap-6">
+        <div className="space-y-4">
+          <Card labelledBy="vendas-dia">
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <div>
+                <Eyebrow>Ritmo de vendas</Eyebrow>
+                <SectionTitle id="vendas-dia">Vendas por dia</SectionTitle>
+              </div>
+              {inspectedDay && (
+                <p className="rounded-lg bg-surface-2 px-2.5 py-1 text-[11px] font-medium text-ink">
+                  <span className="font-semibold text-primary-strong">
+                    {inspectedDay.date === START_DATE ? "Hoje" : dateBR(inspectedDay.date)}
+                  </span>
+                  {" · "}
+                  <span className="font-bold tabular-nums">{formatBRL(inspectedDay.total)}</span>
+                  {" · "}
+                  <span className="text-muted">{inspectedDay.count} vendas</span>
+                </p>
+              )}
+            </div>
+            <div
+              className="mt-4 flex h-36 items-end gap-1"
+              aria-label={`Gráfico de vendas: ${formatBRL(total)} no período`}
+            >
+              {sales.map((day, idx) => {
+                const isSelected = activeBar === idx;
+                const showLabel =
+                  period <= 7
+                    ? true
+                    : idx === 0 || idx === Math.floor(sales.length / 2) || idx === sales.length - 1;
+                return (
+                  <button
+                    type="button"
+                    key={day.date}
+                    onClick={() => setActiveBar((cur) => (cur === idx ? null : idx))}
+                    onMouseEnter={() => setActiveBar(idx)}
+                    onMouseLeave={() => setActiveBar(null)}
+                    aria-label={`${dateBR(day.date)}: ${formatBRL(day.total)} em ${day.count} vendas`}
+                    className="group flex min-w-0 flex-1 flex-col items-center justify-end gap-1 focus:outline-none"
+                  >
+                    <span
+                      className={`w-full rounded-t transition-colors ${
+                        isSelected
+                          ? "bg-accent"
+                          : "bg-primary group-hover:bg-primary-strong group-focus-visible:bg-accent"
+                      }`}
+                      style={{ height: `${Math.max(10, (day.total / maxSale) * 102)}px` }}
+                    />
+                    <span
+                      className={`text-[9px] tabular-nums ${
+                        isSelected ? "font-bold text-ink" : "text-muted"
+                      }`}
+                    >
+                      {showLabel ? (period <= 7 ? dateBR(day.date).slice(0, 2) : dateBR(day.date)) : ""}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+            <p className="mt-2 text-[11px] text-muted">
+              Toque ou passe o mouse em uma coluna para inspecionar o total do dia.
             </p>
-          )}
-        </div>
-        <div
-          className="mt-4 flex h-36 items-end gap-1"
-          aria-label={`Gráfico de vendas: ${formatBRL(total)} no período`}
-        >
-          {sales.map((day, idx) => {
-            const isSelected = activeBar === idx;
-            const showLabel =
-              period <= 7
-                ? true
-                : idx === 0 || idx === Math.floor(sales.length / 2) || idx === sales.length - 1;
-            return (
-              <button
-                type="button"
-                key={day.date}
-                onClick={() => setActiveBar((cur) => (cur === idx ? null : idx))}
-                onMouseEnter={() => setActiveBar(idx)}
-                onMouseLeave={() => setActiveBar(null)}
-                aria-label={`${dateBR(day.date)}: ${formatBRL(day.total)} em ${day.count} vendas`}
-                className="group flex min-w-0 flex-1 flex-col items-center justify-end gap-1 focus:outline-none"
-              >
-                <span
-                  className={`w-full rounded-t transition-colors ${
-                    isSelected
-                      ? "bg-accent"
-                      : "bg-primary group-hover:bg-primary-strong group-focus-visible:bg-accent"
-                  }`}
-                  style={{ height: `${Math.max(10, (day.total / maxSale) * 102)}px` }}
-                />
-                <span
-                  className={`text-[9px] tabular-nums ${
-                    isSelected ? "font-bold text-ink" : "text-muted"
-                  }`}
-                >
-                  {showLabel ? (period <= 7 ? dateBR(day.date).slice(0, 2) : dateBR(day.date)) : ""}
-                </span>
-              </button>
-            );
-          })}
-        </div>
-        <p className="mt-2 text-[11px] text-muted">
-          Toque em uma coluna para inspecionar o total e a quantidade de vendas daquele dia.
-        </p>
-      </Card>
-      <Card labelledBy="pagamentos-title">
-        <Eyebrow>Por forma de pagamento</Eyebrow>
-        <SectionTitle id="pagamentos-title">Como seus clientes pagam</SectionTitle>
-        <ul className="mt-4 space-y-3.5">
-          {terms.map((t) => (
-            <li key={t.method}>
-              <div className="flex items-baseline justify-between gap-2 text-xs">
-                <span className="font-semibold text-ink">{t.method}</span>
-                <span className="tabular-nums text-muted">
-                  {Math.round(t.share * 100)}% ·{" "}
-                  <span className="font-semibold text-ink">{formatBRL(total * t.share)}</span>
-                </span>
+          </Card>
+
+          <Card labelledBy="produtos-title">
+            <div className="flex items-baseline justify-between gap-2">
+              <div>
+                <Eyebrow>Produtos mais vendidos</Eyebrow>
+                <SectionTitle id="produtos-title">Destaques do período</SectionTitle>
               </div>
-              <div className="mt-1.5 h-2 overflow-hidden rounded-full bg-surface-3">
-                <span
-                  className={`block h-full rounded-full ${t.method === "Delivery (app)" ? "bg-accent" : "bg-primary"}`}
-                  style={{ width: `${t.share * 100}%` }}
-                />
-              </div>
-              <p className="mt-1 text-[11px] text-muted">
-                Entra: {t.when} · taxa {t.fee === 0 ? "0%" : formatPercent(t.fee, 1)}
-                {t.fee > 0 && <> · você recebe {formatBRL(total * t.share * (1 - t.fee))}</>}
-              </p>
-            </li>
-          ))}
-        </ul>
-      </Card>
-      <Card labelledBy="entrada-title">
-        <Eyebrow>Quando o dinheiro entra</Eyebrow>
-        <SectionTitle id="entrada-title">Venda não é saldo na hora</SectionTitle>
-        <p className="mt-3 rounded-xl border border-warn/20 bg-warn-soft p-3 text-[13px] font-medium leading-relaxed text-warn">
-          Vender hoje não é receber hoje:{" "}
-          <span className="font-bold tabular-nums">{formatBRL(pending.within30)}</span> das vendas
-          desta semana só entram no caixa nos próximos 30 dias.
-          {pending.later > 0 && (
-            <span className="mt-1 block text-xs font-normal">
-              Outros {formatBRL(pending.later)} em parcelas entram depois disso.
-            </span>
-          )}
-        </p>
-        <ol className="relative mt-4 space-y-3 before:absolute before:bottom-4 before:left-[17px] before:top-4 before:w-px before:bg-line">
-          {terms.map((t) => {
-            const Icon = termIcons[t.method] ?? CreditCard;
-            return (
-              <li key={t.method} className="relative flex items-start gap-3">
-                <span
-                  className={`relative grid size-9 shrink-0 place-items-center rounded-xl ${t.method === "Delivery (app)" ? "bg-warn-soft text-accent-strong" : "bg-surface-2 text-primary"}`}
-                >
-                  <Icon className="size-4" aria-hidden />
+              <span className="rounded-full bg-surface-2 px-2.5 py-0.5 text-[11px] font-semibold text-primary">
+                {period === 1 ? "Hoje" : `${period} dias`}
+              </span>
+            </div>
+            <ol className="mt-3 divide-y divide-line">
+              {data.products.map((p, i) => {
+                const scaledQty = Math.max(1, Math.round(p.quantity * periodFactor));
+                const scaledTotal = Math.round(p.total * periodFactor);
+                return (
+                  <li key={p.name} className="flex items-center gap-3 py-3">
+                    <span className="grid size-8 place-items-center rounded-full bg-surface-2 text-xs font-bold text-primary">
+                      {i + 1}
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-sm font-semibold">{p.name}</p>
+                      <p className="text-xs text-muted">{scaledQty} unidades</p>
+                    </div>
+                    <span className="text-sm font-semibold tabular-nums">{formatBRL(scaledTotal)}</span>
+                  </li>
+                );
+              })}
+            </ol>
+          </Card>
+        </div>
+
+        <div className="space-y-4">
+          <Card labelledBy="entrada-title">
+            <Eyebrow>Quando o dinheiro entra</Eyebrow>
+            <SectionTitle id="entrada-title">Venda não é saldo na hora</SectionTitle>
+            <p className="mt-3 rounded-xl border border-warn/20 bg-warn-soft p-3 text-[13px] font-medium leading-relaxed text-warn">
+              Vender hoje não é receber hoje:{" "}
+              <span className="font-bold tabular-nums">{formatBRL(pending.within30)}</span> das vendas
+              desta semana só entram no caixa nos próximos 30 dias.
+              {pending.later > 0 && (
+                <span className="mt-1 block text-xs font-normal">
+                  Outros {formatBRL(pending.later)} em parcelas entram depois disso.
                 </span>
-                <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-baseline justify-between gap-x-2">
-                    <p className="text-sm font-semibold text-ink">{t.method}</p>
-                    <p className="text-xs font-semibold text-primary-strong">
-                      {t.when} · {t.fee === 0 ? "0%" : `taxa ${formatPercent(t.fee, 1)}`}
-                    </p>
+              )}
+            </p>
+            <ol className="relative mt-4 space-y-3 before:absolute before:bottom-4 before:left-[17px] before:top-4 before:w-px before:bg-line">
+              {terms.map((t) => {
+                const Icon = termIcons[t.method] ?? CreditCard;
+                return (
+                  <li key={t.method} className="relative flex items-start gap-3">
+                    <span
+                      className={`relative grid size-9 shrink-0 place-items-center rounded-xl ${t.method === "Delivery (app)" ? "bg-warn-soft text-accent-strong" : "bg-surface-2 text-primary"}`}
+                    >
+                      <Icon className="size-4" aria-hidden />
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-baseline justify-between gap-x-2">
+                        <p className="text-sm font-semibold text-ink">{t.method}</p>
+                        <p className="text-xs font-semibold text-primary-strong">
+                          {t.when} · {t.fee === 0 ? "0%" : `taxa ${formatPercent(t.fee, 1)}`}
+                        </p>
+                      </div>
+                      <p className="text-xs leading-relaxed text-muted">{t.detail}</p>
+                    </div>
+                  </li>
+                );
+              })}
+            </ol>
+            <p className="mt-4 text-xs leading-relaxed text-muted">
+              A previsão usa a data em que cada pagamento realmente chega ao caixa, já sem as taxas.
+            </p>
+          </Card>
+
+          <Card labelledBy="pagamentos-title">
+            <Eyebrow>Por forma de pagamento</Eyebrow>
+            <SectionTitle id="pagamentos-title">Como seus clientes pagam</SectionTitle>
+            <ul className="mt-4 space-y-3.5">
+              {terms.map((t) => (
+                <li key={t.method}>
+                  <div className="flex items-baseline justify-between gap-2 text-xs">
+                    <span className="font-semibold text-ink">{t.method}</span>
+                    <span className="tabular-nums text-muted">
+                      {Math.round(t.share * 100)}% ·{" "}
+                      <span className="font-semibold text-ink">{formatBRL(total * t.share)}</span>
+                    </span>
                   </div>
-                  <p className="text-xs leading-relaxed text-muted">{t.detail}</p>
-                </div>
-              </li>
-            );
-          })}
-        </ol>
-        <p className="mt-4 text-xs leading-relaxed text-muted">
-          A previsão usa a data em que cada pagamento realmente chega ao caixa, já sem as taxas.
-        </p>
-      </Card>
-      <Card labelledBy="produtos-title">
-        <div className="flex items-baseline justify-between gap-2">
-          <div>
-            <Eyebrow>Produtos mais vendidos</Eyebrow>
-            <SectionTitle id="produtos-title">Destaques do período</SectionTitle>
-          </div>
-          <span className="rounded-full bg-surface-2 px-2.5 py-0.5 text-[11px] font-semibold text-primary">
-            {period === 1 ? "Hoje" : `${period} dias`}
-          </span>
+                  <div className="mt-1.5 h-2 overflow-hidden rounded-full bg-surface-3">
+                    <span
+                      className={`block h-full rounded-full ${t.method === "Delivery (app)" ? "bg-accent" : "bg-primary"}`}
+                      style={{ width: `${t.share * 100}%` }}
+                    />
+                  </div>
+                  <p className="mt-1 text-[11px] text-muted">
+                    Entra: {t.when} · taxa {t.fee === 0 ? "0%" : formatPercent(t.fee, 1)}
+                    {t.fee > 0 && <> · você recebe {formatBRL(total * t.share * (1 - t.fee))}</>}
+                  </p>
+                </li>
+              ))}
+            </ul>
+          </Card>
         </div>
-        <ol className="mt-3 divide-y divide-line">
-          {data.products.map((p, i) => {
-            const scaledQty = Math.max(1, Math.round(p.quantity * periodFactor));
-            const scaledTotal = Math.round(p.total * periodFactor);
-            return (
-              <li key={p.name} className="flex items-center gap-3 py-3">
-                <span className="grid size-8 place-items-center rounded-full bg-surface-2 text-xs font-bold text-primary">
-                  {i + 1}
-                </span>
-                <div className="min-w-0 flex-1">
-                  <p className="truncate text-sm font-semibold">{p.name}</p>
-                  <p className="text-xs text-muted">{scaledQty} unidades</p>
-                </div>
-                <span className="text-sm font-semibold tabular-nums">{formatBRL(scaledTotal)}</span>
-              </li>
-            );
-          })}
-        </ol>
-      </Card>
+      </div>
+
       <SyntheticFooter />
       <button
         onClick={onRegister}
-        className="sticky bottom-4 ml-auto flex h-12 items-center gap-2 rounded-full bg-primary px-5 text-sm font-semibold text-white shadow-lg"
+        className="sticky bottom-4 ml-auto flex h-12 items-center gap-2 rounded-full bg-primary px-5 text-sm font-semibold text-white shadow-lg hover:bg-primary-strong transition"
       >
         <Plus className="size-5" aria-hidden /> Registrar venda
       </button>
@@ -623,12 +681,17 @@ export function CashScreen({
   const isToday = date === START_DATE;
 
   return (
-    <div className="relative space-y-4 px-4 pb-24 pt-5">
-      <header>
-        <Eyebrow>Caixa diário</Eyebrow>
-        <h1 className="mt-1 text-[27px] font-bold tracking-tight text-ink">Entradas e saídas</h1>
+    <div className="relative space-y-4 px-4 pb-24 pt-5 md:space-y-6 md:px-0">
+      <header className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+        <div>
+          <Eyebrow>Caixa diário</Eyebrow>
+          <h1 className="mt-1 text-[27px] font-bold tracking-tight text-ink">Entradas e saídas</h1>
+        </div>
+        <div className="lg:hidden">
+          <BusinessSelect value={business.id} onChange={onBusinessChange} />
+        </div>
       </header>
-      <BusinessSelect value={business.id} onChange={onBusinessChange} />
+
       <div className="flex items-center justify-between rounded-2xl border border-line bg-white p-1.5 shadow-card">
         <button
           type="button"
@@ -664,138 +727,149 @@ export function CashScreen({
           Voltar para hoje
         </button>
       )}
-      <dl className="grid grid-cols-3 gap-2">
+
+      <dl className="grid grid-cols-3 gap-2 lg:gap-4">
         <DayTotal label="Entradas" value={entries} tone="ok" />
         <DayTotal label="Saídas" value={exits} tone="risk" />
         <DayTotal label="Saldo do dia" value={entries - exits} tone="ink" />
       </dl>
-      <section aria-labelledby="lancamentos-title">
-        <div className="flex items-end justify-between">
-          <div>
-            <Eyebrow>Movimentações</Eyebrow>
-            <SectionTitle id="lancamentos-title">
-              {isToday ? "Hoje" : formatDayLabel(date)}
-            </SectionTitle>
-          </div>
-          <span className="text-xs text-muted">
-            {filteredDay.length} {filteredDay.length === 1 ? "lançamento" : "lançamentos"}
-          </span>
-        </div>
-        <div
-          className="mt-2.5 grid grid-cols-3 gap-1 rounded-full bg-surface-2 p-1"
-          role="radiogroup"
-          aria-label="Filtrar movimentações do dia"
-        >
-          {(
-            [
-              ["all", "Todos"],
-              ["in", "Entradas"],
-              ["out", "Saídas"],
-            ] as const
-          ).map(([id, label]) => (
-            <button
-              key={id}
-              type="button"
-              role="radio"
-              aria-checked={txFilter === id}
-              onClick={() => setTxFilter(id)}
-              className={`h-9 rounded-full text-xs font-semibold transition ${
-                txFilter === id ? "bg-white text-primary shadow-sm" : "text-muted hover:text-ink"
-              }`}
+
+      {/* Grid de 2 colunas no desktop */}
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-12 lg:gap-6">
+        <div className="space-y-4 lg:col-span-7">
+          <section aria-labelledby="lancamentos-title">
+            <div className="flex items-end justify-between">
+              <div>
+                <Eyebrow>Movimentações</Eyebrow>
+                <SectionTitle id="lancamentos-title">
+                  {isToday ? "Hoje" : formatDayLabel(date)}
+                </SectionTitle>
+              </div>
+              <span className="text-xs text-muted">
+                {filteredDay.length} {filteredDay.length === 1 ? "lançamento" : "lançamentos"}
+              </span>
+            </div>
+            <div
+              className="mt-2.5 grid grid-cols-3 gap-1 rounded-full bg-surface-2 p-1"
+              role="radiogroup"
+              aria-label="Filtrar movimentações do dia"
             >
-              {label}
-            </button>
-          ))}
+              {(
+                [
+                  ["all", "Todos"],
+                  ["in", "Entradas"],
+                  ["out", "Saídas"],
+                ] as const
+              ).map(([id, label]) => (
+                <button
+                  key={id}
+                  type="button"
+                  role="radio"
+                  aria-checked={txFilter === id}
+                  onClick={() => setTxFilter(id)}
+                  className={`h-9 rounded-full text-xs font-semibold transition ${
+                    txFilter === id ? "bg-white text-primary shadow-sm" : "text-muted hover:text-ink"
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            <ul className="mt-3 overflow-hidden rounded-[20px] border border-line bg-white px-4 shadow-card">
+              {filteredDay.map((t) => (
+                <Transaction key={t.id} item={t} onDelete={onDeleteEntry} />
+              ))}
+              {!filteredDay.length && (
+                <li className="py-6 text-center text-sm text-muted">
+                  Nenhum lançamento {txFilter !== "all" ? "neste filtro " : ""}neste dia.
+                </li>
+              )}
+            </ul>
+          </section>
         </div>
-        <ul className="mt-3 overflow-hidden rounded-[20px] border border-line bg-white px-4 shadow-card">
-          {filteredDay.map((t) => (
-            <Transaction key={t.id} item={t} onDelete={onDeleteEntry} />
-          ))}
-          {!filteredDay.length && (
-            <li className="py-6 text-center text-sm text-muted">
-              Nenhum lançamento {txFilter !== "all" ? "neste filtro " : ""}neste dia.
-            </li>
-          )}
-        </ul>
-      </section>
-      <Card labelledBy="contas-title">
-        <Eyebrow>Contas a pagar</Eyebrow>
-        <SectionTitle id="contas-title">Organize seus vencimentos</SectionTitle>
-        <div className="mt-3 grid grid-cols-2 rounded-full bg-surface-2 p-1" role="tablist">
-          {(
-            [
-              ["open", "A vencer"],
-              ["paid", "Pagas"],
-            ] as const
-          ).map(([id, label]) => (
-            <button
-              key={id}
-              type="button"
-              role="tab"
-              aria-selected={payableTab === id}
-              onClick={() => setPayableTab(id)}
-              className={`h-11 rounded-full text-xs font-semibold ${payableTab === id ? "bg-white text-primary shadow-sm" : "text-muted"}`}
-            >
-              {label}
-            </button>
-          ))}
+
+        <div className="space-y-4 lg:col-span-5">
+          <Card labelledBy="contas-title">
+            <Eyebrow>Contas a pagar</Eyebrow>
+            <SectionTitle id="contas-title">Organize seus vencimentos</SectionTitle>
+            <div className="mt-3 grid grid-cols-2 rounded-full bg-surface-2 p-1" role="tablist">
+              {(
+                [
+                  ["open", "A vencer"],
+                  ["paid", "Pagas"],
+                ] as const
+              ).map(([id, label]) => (
+                <button
+                  key={id}
+                  type="button"
+                  role="tab"
+                  aria-selected={payableTab === id}
+                  onClick={() => setPayableTab(id)}
+                  className={`h-11 rounded-full text-xs font-semibold ${payableTab === id ? "bg-white text-primary shadow-sm" : "text-muted"}`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            <ul className="mt-2 divide-y divide-line">
+              {payables.map((p) => {
+                const isManual = p.id.includes("-manual-");
+                return (
+                  <li key={p.id} className="py-3">
+                    <div className="flex justify-between gap-3">
+                      <div className="min-w-0">
+                        <p className="truncate text-sm font-semibold text-ink">{p.description}</p>
+                        <p className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-muted">
+                          {p.status === "paid" && p.paidDate
+                            ? `Paga em ${dateBR(p.paidDate)}`
+                            : `Vence em ${dateBR(p.dueDate)}`}
+                          <StatusPill status={p.status} />
+                        </p>
+                      </div>
+                      <p className="text-sm font-semibold tabular-nums">{formatBRL(p.amount)}</p>
+                    </div>
+                    <div className="mt-2 flex flex-wrap items-center gap-2">
+                      {p.status !== "paid" && (
+                        <button
+                          type="button"
+                          onClick={() => onMarkPaid(p)}
+                          className="min-h-11 rounded-full border border-primary/30 px-4 text-xs font-semibold text-primary hover:bg-surface-2 transition"
+                        >
+                          Marcar como paga
+                        </button>
+                      )}
+                      {p.status === "paid" && onUnmarkPaid && (
+                        <button
+                          type="button"
+                          onClick={() => onUnmarkPaid(p.id)}
+                          className="inline-flex min-h-11 items-center gap-1.5 rounded-full border border-line px-3.5 text-xs font-semibold text-muted hover:bg-surface-2 hover:text-ink transition"
+                        >
+                          <RotateCcw className="size-3.5" aria-hidden />
+                          Desfazer pagamento
+                        </button>
+                      )}
+                      {isManual && onDeleteEntry && (
+                        <button
+                          type="button"
+                          onClick={() => onDeleteEntry(p.id)}
+                          className="inline-flex min-h-11 items-center gap-1.5 rounded-full border border-risk/25 px-3.5 text-xs font-semibold text-risk hover:bg-risk-soft transition"
+                        >
+                          <Trash2 className="size-3.5" aria-hidden />
+                          Excluir
+                        </button>
+                      )}
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+            {!payables.length && (
+              <p className="py-6 text-center text-sm text-muted">Nenhuma conta nesta lista.</p>
+            )}
+          </Card>
         </div>
-        <ul className="mt-2 divide-y divide-line">
-          {payables.map((p) => {
-            const isManual = p.id.includes("-manual-");
-            return (
-              <li key={p.id} className="py-3">
-                <div className="flex justify-between gap-3">
-                  <div className="min-w-0">
-                    <p className="truncate text-sm font-semibold text-ink">{p.description}</p>
-                    <p className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-muted">
-                      {p.status === "paid" && p.paidDate
-                        ? `Paga em ${dateBR(p.paidDate)}`
-                        : `Vence em ${dateBR(p.dueDate)}`}
-                      <StatusPill status={p.status} />
-                    </p>
-                  </div>
-                  <p className="text-sm font-semibold tabular-nums">{formatBRL(p.amount)}</p>
-                </div>
-                <div className="mt-2 flex flex-wrap items-center gap-2">
-                  {p.status !== "paid" && (
-                    <button
-                      type="button"
-                      onClick={() => onMarkPaid(p)}
-                      className="min-h-11 rounded-full border border-primary/30 px-4 text-xs font-semibold text-primary hover:bg-surface-2"
-                    >
-                      Marcar como paga
-                    </button>
-                  )}
-                  {p.status === "paid" && onUnmarkPaid && (
-                    <button
-                      type="button"
-                      onClick={() => onUnmarkPaid(p.id)}
-                      className="inline-flex min-h-11 items-center gap-1.5 rounded-full border border-line px-3.5 text-xs font-semibold text-muted hover:bg-surface-2 hover:text-ink"
-                    >
-                      <RotateCcw className="size-3.5" aria-hidden />
-                      Desfazer pagamento
-                    </button>
-                  )}
-                  {isManual && onDeleteEntry && (
-                    <button
-                      type="button"
-                      onClick={() => onDeleteEntry(p.id)}
-                      className="inline-flex min-h-11 items-center gap-1.5 rounded-full border border-risk/25 px-3.5 text-xs font-semibold text-risk hover:bg-risk-soft"
-                    >
-                      <Trash2 className="size-3.5" aria-hidden />
-                      Excluir
-                    </button>
-                  )}
-                </div>
-              </li>
-            );
-          })}
-        </ul>
-        {!payables.length && (
-          <p className="py-6 text-center text-sm text-muted">Nenhuma conta nesta lista.</p>
-        )}
-      </Card>
+      </div>
+
       <SyntheticFooter />
       <button
         type="button"
@@ -804,7 +878,7 @@ export function CashScreen({
           setSheet(true);
         }}
         aria-label="Novo lançamento"
-        className="sticky bottom-4 ml-auto grid size-14 place-items-center rounded-full bg-primary text-white shadow-lg"
+        className="sticky bottom-4 ml-auto grid size-14 place-items-center rounded-full bg-primary text-white shadow-lg hover:bg-primary-strong transition"
       >
         <Plus className="size-6" aria-hidden />
       </button>
@@ -960,7 +1034,7 @@ function NewEntry({
 
   return (
     <div
-      className="absolute inset-0 z-50 flex items-end bg-ink/40"
+      className="fixed inset-0 z-50 flex items-end sm:items-center sm:justify-center bg-ink/50 p-0 sm:p-4 backdrop-blur-xs"
       role="dialog"
       aria-modal="true"
       aria-labelledby="novo-title"
@@ -968,7 +1042,7 @@ function NewEntry({
       <form
         onSubmit={submit}
         noValidate
-        className="max-h-[92%] w-full overflow-y-auto rounded-t-[28px] bg-white p-5 shadow-2xl"
+        className="max-h-[92%] w-full sm:max-w-md overflow-y-auto rounded-t-[28px] sm:rounded-3xl bg-white p-5 sm:p-6 shadow-2xl"
       >
         <div className="flex items-center justify-between">
           <h2 id="novo-title" className="text-xl font-bold text-ink">

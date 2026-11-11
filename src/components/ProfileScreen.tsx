@@ -233,11 +233,11 @@ export function ProfileScreen({
   };
 
   return (
-    <div className="space-y-4 px-4 pb-8 pt-3">
+    <div className="space-y-4 px-4 pb-8 pt-3 md:space-y-6 md:px-0 max-w-5xl mx-auto">
       <button
         type="button"
         onClick={onBack}
-        className="-ml-2 inline-flex h-11 items-center gap-2 rounded-full px-2 text-sm font-semibold text-primary hover:bg-surface-2"
+        className="-ml-2 inline-flex h-11 items-center gap-2 rounded-full px-2 text-sm font-semibold text-primary hover:bg-surface-2 transition"
       >
         <ArrowLeft className="size-4" aria-hidden /> Voltar
       </button>
@@ -246,82 +246,10 @@ export function ProfileScreen({
         <h1 className="mt-1 text-[27px] font-bold tracking-tight text-ink">Perfil e conexões</h1>
       </header>
 
-      <Card labelledBy="auth-profile">
-        <div className="flex items-start justify-between gap-3">
-          <div>
-            <Eyebrow>Acesso sem senha (OTP)</Eyebrow>
-            <SectionTitle id="auth-profile">
-              {session ? `Conectado: ${session.user.contact}` : "Entrar com e-mail ou WhatsApp"}
-            </SectionTitle>
-            <p className="mt-1 text-xs leading-relaxed text-muted">
-              {session
-                ? "Seus dados ficam isolados por empresa (Row Level Security)."
-                : "Receba um código de 6 dígitos para sincronizar seu negócio com a API do MVP."}
-            </p>
-          </div>
-          <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-surface-2 text-primary">
-            <KeyRound className="size-5" aria-hidden />
-          </span>
-        </div>
-        {session ? (
-          <div className="mt-3 flex items-center justify-between rounded-xl bg-ok-soft px-3 py-2 text-xs">
-            <span className="font-semibold text-ok">✓ Sessão ativa</span>
-            <button
-              type="button"
-              onClick={() => {
-                saveMvpSession(null);
-                setSession(null);
-                setAuthFeedback("Sessão encerrada.");
-              }}
-              className="font-semibold text-ink underline"
-            >
-              Sair da conta
-            </button>
-          </div>
-        ) : authStep === "idle" ? (
-          <form onSubmit={handleRequestCode} className="mt-3 flex gap-2">
-            <input
-              value={authContact}
-              onChange={(e) => setAuthContact(e.target.value)}
-              placeholder="seu@email.com.br ou (16) 99999-0000"
-              className="h-11 min-w-0 flex-1 rounded-xl border border-line bg-white px-3 text-xs font-medium text-ink outline-none focus:border-primary"
-            />
-            <button
-              type="submit"
-              className="h-11 shrink-0 rounded-xl bg-primary px-3.5 text-xs font-semibold text-white"
-            >
-              Receber código
-            </button>
-          </form>
-        ) : (
-          <form onSubmit={handleVerifyCode} className="mt-3 space-y-2">
-            {devOtpHint && (
-              <p className="rounded-xl border border-primary/30 bg-surface-2 px-3 py-2 text-xs font-semibold text-primary">
-                Código gerado (modo local): <span className="tabular-nums underline">{devOtpHint}</span>
-              </p>
-            )}
-            <div className="flex gap-2">
-              <input
-                value={otpInput}
-                onChange={(e) => setOtpInput(e.target.value)}
-                placeholder="Código de 6 dígitos"
-                className="h-11 min-w-0 flex-1 rounded-xl border border-line bg-white px-3 text-sm font-bold tracking-widest tabular-nums text-ink outline-none focus:border-primary"
-              />
-              <button
-                type="submit"
-                className="h-11 shrink-0 rounded-xl bg-primary px-4 text-xs font-semibold text-white"
-              >
-                Validar
-              </button>
-            </div>
-          </form>
-        )}
-        {authFeedback && (
-          <p className="mt-2 text-xs font-medium text-primary">{authFeedback}</p>
-        )}
-      </Card>
-
-      <Card labelledBy="negocio-profile">
+      {/* Grid de 2 colunas no desktop */}
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+        <div className="space-y-6">
+          <Card labelledBy="negocio-profile">
         <div className="flex items-start justify-between gap-3">
           <div>
             <Eyebrow>Dados do negócio</Eyebrow>
@@ -597,8 +525,85 @@ export function ProfileScreen({
           </div>
         )}
       </Card>
+    </div>
 
-      <Card labelledBy="privacy-profile">
+    <div className="space-y-6">
+      <Card labelledBy="auth-profile">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <Eyebrow>Acesso sem senha (OTP)</Eyebrow>
+                <SectionTitle id="auth-profile">
+                  {session ? `Conectado: ${session.user.contact}` : "Entrar com e-mail ou WhatsApp"}
+                </SectionTitle>
+                <p className="mt-1 text-xs leading-relaxed text-muted">
+                  {session
+                    ? "Seus dados ficam isolados por empresa (Row Level Security)."
+                    : "Receba um código de 6 dígitos para sincronizar seu negócio com a API do MVP."}
+                </p>
+              </div>
+              <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-surface-2 text-primary">
+                <KeyRound className="size-5" aria-hidden />
+              </span>
+            </div>
+            {session ? (
+              <div className="mt-3 flex items-center justify-between rounded-xl bg-ok-soft px-3 py-2 text-xs">
+                <span className="font-semibold text-ok">✓ Sessão ativa</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    saveMvpSession(null);
+                    setSession(null);
+                    setAuthFeedback("Sessão encerrada.");
+                  }}
+                  className="font-semibold text-ink underline"
+                >
+                  Sair da conta
+                </button>
+              </div>
+            ) : authStep === "idle" ? (
+              <form onSubmit={handleRequestCode} className="mt-3 flex gap-2">
+                <input
+                  value={authContact}
+                  onChange={(e) => setAuthContact(e.target.value)}
+                  placeholder="seu@email.com.br ou (16) 99999-0000"
+                  className="h-11 min-w-0 flex-1 rounded-xl border border-line bg-white px-3 text-xs font-medium text-ink outline-none focus:border-primary"
+                />
+                <button
+                  type="submit"
+                  className="h-11 shrink-0 rounded-xl bg-primary px-3.5 text-xs font-semibold text-white hover:bg-primary-strong transition"
+                >
+                  Receber código
+                </button>
+              </form>
+            ) : (
+              <form onSubmit={handleVerifyCode} className="mt-3 space-y-2">
+                {devOtpHint && (
+                  <p className="rounded-xl border border-primary/30 bg-surface-2 px-3 py-2 text-xs font-semibold text-primary">
+                    Código gerado (modo local): <span className="tabular-nums underline">{devOtpHint}</span>
+                  </p>
+                )}
+                <div className="flex gap-2">
+                  <input
+                    value={otpInput}
+                    onChange={(e) => setOtpInput(e.target.value)}
+                    placeholder="Código de 6 dígitos"
+                    className="h-11 min-w-0 flex-1 rounded-xl border border-line bg-white px-3 text-sm font-bold tracking-widest tabular-nums text-ink outline-none focus:border-primary"
+                  />
+                  <button
+                    type="submit"
+                    className="h-11 shrink-0 rounded-xl bg-primary px-4 text-xs font-semibold text-white hover:bg-primary-strong transition"
+                  >
+                    Validar
+                  </button>
+                </div>
+              </form>
+            )}
+            {authFeedback && (
+              <p className="mt-2 text-xs font-medium text-primary">{authFeedback}</p>
+            )}
+          </Card>
+
+          <Card labelledBy="privacy-profile">
         <Eyebrow>Privacidade</Eyebrow>
         <SectionTitle id="privacy-profile">Seus dados, sob seu controle</SectionTitle>
         <p className="mt-2 text-[13px] leading-relaxed text-muted">
@@ -660,21 +665,23 @@ export function ProfileScreen({
       <button
         type="button"
         onClick={onLogout}
-        className="flex h-12 w-full items-center justify-center gap-2 rounded-full border border-line-strong text-sm font-semibold text-ink hover:bg-surface-2"
+        className="flex h-12 w-full items-center justify-center gap-2 rounded-full border border-line-strong text-sm font-semibold text-ink hover:bg-surface-2 transition"
       >
         <LogOut className="size-4" aria-hidden /> Voltar ao início (Onboarding)
       </button>
+        </div>
+      </div>
 
       <SyntheticFooter />
 
       {confirm && (
         <div
-          className="absolute inset-0 z-50 grid place-items-center bg-ink/45 p-5"
+          className="fixed inset-0 z-50 grid place-items-center bg-ink/50 p-4 backdrop-blur-xs"
           role="dialog"
           aria-modal="true"
           aria-labelledby="delete-title"
         >
-          <div className="w-full rounded-[24px] bg-white p-5 shadow-2xl">
+          <div className="w-full max-w-md rounded-[28px] bg-white p-6 shadow-2xl">
             <div className="flex justify-between">
               <span className="grid size-11 place-items-center rounded-xl bg-risk-soft text-risk">
                 <Shield className="size-5" aria-hidden />

@@ -5,8 +5,10 @@ import {
   ChartColumn,
   ChevronRight,
   House,
+  Monitor,
   ReceiptText,
   Signal,
+  Smartphone,
   TrendingUp,
   Wifi,
   X,
@@ -23,6 +25,7 @@ import {
 } from "./data/mockData";
 import { PrefluxHome, type Horizon } from "./components/PrefluxHome";
 import { OptionDetail } from "./components/OptionDetail";
+import { DesktopLayout } from "./components/DesktopLayout";
 import {
   CashScreen,
   DashboardScreen,
@@ -91,6 +94,26 @@ export default function App() {
   const homeScroll = useRef(0);
   const prevViewKey = useRef<string>("inicio");
   const [apiOnline, setApiOnline] = useState(false);
+  const [viewMode, setViewMode] = useState<"desktop" | "mobile">(() => {
+    if (typeof window !== "undefined") {
+      const saved = localStorage.getItem("preflux-view-mode");
+      if (saved === "desktop" || saved === "mobile") return saved;
+      return window.innerWidth >= 1024 ? "desktop" : "mobile";
+    }
+    return "desktop";
+  });
+
+  const toggleViewMode = () => {
+    setViewMode((cur) => {
+      const next = cur === "desktop" ? "mobile" : "desktop";
+      try {
+        localStorage.setItem("preflux-view-mode", next);
+      } catch {
+        // Ignora
+      }
+      return next;
+    });
+  };
 
   useEffect(() => {
     void checkApiHealth().then(setApiOnline);
@@ -327,6 +350,182 @@ export default function App() {
       : `Seu caixa pode ficar apertado perto de ${tightDate}. Veja o que fazer.`;
   const hasUserModifications = entries.length > 0 || paid.length > 0 || customProfile !== null;
 
+  const renderActiveScreen = () => {
+    if (onboarding) {
+      return (
+        <div className="mx-auto max-w-xl py-4 sm:py-8">
+          <div className="rounded-3xl border border-line bg-surface p-4 shadow-card sm:p-6">
+            <Onboarding
+              key={onboardingKey}
+              initialProfile={customProfile}
+              onComplete={(profile) => {
+                setCustomProfile(profile);
+                void syncCompanyToBackend(profile);
+                setPaid((records) => records.filter((r) => r.businessId !== "custom"));
+                setBusinessId("custom");
+                finishOnboarding("preflux");
+              }}
+              onSkip={() => finishOnboarding("inicio")}
+            />
+          </div>
+        </div>
+      );
+    }
+
+    return (
+      <div key={viewKey} className="view-in">
+        {profileOpen ? (
+          <ProfileScreen
+            business={business}
+            data={data}
+            customProfile={customProfile}
+            onBack={() => setProfileOpen(false)}
+            onUpdateProfile={updateBusinessProfile}
+            onResetData={resetAllData}
+            onLogout={() => openDemoScreen("onboarding")}
+          />
+        ) : tab === "inicio" ? (
+          <DashboardScreen
+            business={business}
+            data={data}
+            onBusinessChange={setBusinessId}
+            onForecast={() => setTab("preflux")}
+            onRegister={openCashEntry}
+          />
+        ) : tab === "vendas" ? (
+          <SalesScreen
+            business={business}
+            data={data}
+            onBusinessChange={setBusinessId}
+            onRegister={() => openCashEntry("sale")}
+          />
+        ) : tab === "caixa" ? (
+          <CashScreen
+            business={business}
+            data={data}
+            onBusinessChange={setBusinessId}
+            onSave={saveEntry}
+            onMarkPaid={markPaid}
+            onDeleteEntry={deleteEntry}
+            onUnmarkPaid={unmarkPaid}
+            openRequest={cashOpenRequest}
+            preset={cashPreset}
+          />
+        ) : detail ? (
+          <OptionDetail
+            business={business}
+            optionId={detail}
+            horizon={horizon}
+            onHorizonChange={setHorizon}
+            onSimulateOnMain={simulateOptionOnMain}
+            isProjected={activeOptionOverlays.includes(detail)}
+            onToggleProject={(id) => {
+              toggleOptionOverlay(id);
+              homeScroll.current = 0;
+              setDetail(null);
+              setTab("preflux");
+              setPendingScroll("previsao");
+            }}
+            onBack={() => setDetail(null)}
+            onTestOther={() => scrollTo("teste-pix")}
+          />
+        ) : (
+          <PrefluxHome
+            business={business}
+            onBusinessChange={(id) => {
+              clearOptionOverlays();
+              setBusinessId(id);
+            }}
+            horizon={horizon}
+            onHorizonChange={setHorizon}
+            onOpenOption={openOption}
+            scrollTo={scrollTo}
+            userChanges={effective.changes}
+            activeOptionOverlays={activeOptionOverlays}
+            onToggleOptionOverlay={toggleOptionOverlay}
+            onClearOptionOverlays={clearOptionOverlays}
+          />
+        )}
+      </div>
+    );
+  };
+
+  if (viewMode === "desktop") {
+    return (
+      <BusinessListContext.Provider value={allBusinesses}>
+        <DesktopLayout
+          currentTab={tab}
+          onTabChange={(t) => {
+            if (t === "preflux" && tab === "preflux" && detail) setDetail(null);
+            setProfileOpen(false);
+            setOnboarding(false);
+            setTab(t);
+          }}
+          profileOpen={profileOpen}
+          onProfileOpen={setProfileOpen}
+          onboarding={onboarding}
+          onOpenOnboarding={() => openDemoScreen("onboarding")}
+          business={business}
+          businessOptions={allBusinesses}
+          onBusinessChange={(id) => {
+            setActiveOptionOverlays([]);
+            setBusinessId(id);
+          }}
+          apiOnline={apiOnline}
+          unread={unread}
+          notifOpen={notifOpen}
+          onToggleNotif={toggleNotification}
+          notificationMessage={notificationMessage}
+          onGoNotification={() => {
+            setNotifOpen(false);
+            setTab("preflux");
+            scrollTo("sugestao");
+          }}
+          onOpenCashEntry={openCashEntry}
+          hasUserModifications={hasUserModifications}
+          onResetDemo={resetAllData}
+          onToggleViewMode={toggleViewMode}
+          currentBalance={data.currentBalance}
+          payables={data.payables}
+          activeOptionOverlays={activeOptionOverlays}
+          customProfile={customProfile}
+        >
+          {renderActiveScreen()}
+        </DesktopLayout>
+        {toast && (
+          <div
+            role="status"
+            className="view-in fixed bottom-6 right-6 z-50 max-w-sm rounded-2xl bg-ink p-4 text-white shadow-2xl"
+          >
+            <div className="flex items-start gap-3">
+              <div className="min-w-0 flex-1">
+                <p className="text-sm font-semibold leading-snug">{toast.title}</p>
+                <p className="mt-1 text-xs leading-snug text-white/80">{toast.detail}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setToast(null)}
+                aria-label="Fechar aviso"
+                className="-mr-1 -mt-1 grid size-8 shrink-0 place-items-center rounded-full text-white/80 hover:bg-white/10"
+              >
+                <X aria-hidden className="size-4" />
+              </button>
+            </div>
+            {(tab !== "preflux" || detail || profileOpen) && (
+              <button
+                type="button"
+                onClick={viewImpact}
+                className="mt-3 inline-flex min-h-9 items-center gap-1 rounded-full bg-white px-3.5 text-xs font-semibold text-primary transition hover:bg-surface-2"
+              >
+                Ver impacto na previsão <ChevronRight aria-hidden className="size-4" />
+              </button>
+            )}
+          </div>
+        )}
+      </BusinessListContext.Provider>
+    );
+  }
+
   return (
     <BusinessListContext.Provider value={allBusinesses}>
       <div className="min-h-[100dvh] bg-canvas sm:px-6 sm:py-6 lg:py-8">
@@ -342,6 +541,7 @@ export default function App() {
               setBusinessId(id);
             }}
             onResetDemo={resetAllData}
+            onToggleViewMode={toggleViewMode}
           />
 
           <div className="flex w-full flex-col items-center sm:w-auto">
@@ -380,6 +580,15 @@ export default function App() {
                         </span>
                       </div>
                       <div className="flex items-center">
+                        <button
+                          type="button"
+                          onClick={toggleViewMode}
+                          title="Alternar para Modo Desktop (Tela Cheia)"
+                          aria-label="Alternar para Modo Desktop (Tela Cheia)"
+                          className="grid size-11 place-items-center rounded-full text-ink transition hover:bg-surface-2"
+                        >
+                          <Monitor aria-hidden className="size-5 text-primary" />
+                        </button>
                         <button
                           type="button"
                           onClick={() => {
@@ -434,80 +643,7 @@ export default function App() {
                       ref={scrollRef}
                       className="no-scrollbar relative flex-1 overflow-y-auto overscroll-contain"
                     >
-                      <div key={viewKey} className="view-in">
-                        {profileOpen ? (
-                          <ProfileScreen
-                            business={business}
-                            data={data}
-                            customProfile={customProfile}
-                            onBack={() => setProfileOpen(false)}
-                            onUpdateProfile={updateBusinessProfile}
-                            onResetData={resetAllData}
-                            onLogout={() => openDemoScreen("onboarding")}
-                          />
-                        ) : tab === "inicio" ? (
-                          <DashboardScreen
-                            business={business}
-                            data={data}
-                            onBusinessChange={setBusinessId}
-                            onForecast={() => setTab("preflux")}
-                            onRegister={openCashEntry}
-                          />
-                        ) : tab === "vendas" ? (
-                          <SalesScreen
-                            business={business}
-                            data={data}
-                            onBusinessChange={setBusinessId}
-                            onRegister={() => openCashEntry("sale")}
-                          />
-                        ) : tab === "caixa" ? (
-                          <CashScreen
-                            business={business}
-                            data={data}
-                            onBusinessChange={setBusinessId}
-                            onSave={saveEntry}
-                            onMarkPaid={markPaid}
-                            onDeleteEntry={deleteEntry}
-                            onUnmarkPaid={unmarkPaid}
-                            openRequest={cashOpenRequest}
-                            preset={cashPreset}
-                          />
-                        ) : detail ? (
-                          <OptionDetail
-                            business={business}
-                            optionId={detail}
-                            horizon={horizon}
-                            onHorizonChange={setHorizon}
-                            onSimulateOnMain={simulateOptionOnMain}
-                            isProjected={activeOptionOverlays.includes(detail)}
-                            onToggleProject={(id) => {
-                              toggleOptionOverlay(id);
-                              homeScroll.current = 0;
-                              setDetail(null);
-                              setTab("preflux");
-                              setPendingScroll("previsao");
-                            }}
-                            onBack={() => setDetail(null)}
-                            onTestOther={() => scrollTo("teste-pix")}
-                          />
-                        ) : (
-                          <PrefluxHome
-                            business={business}
-                            onBusinessChange={(id) => {
-                              clearOptionOverlays();
-                              setBusinessId(id);
-                            }}
-                            horizon={horizon}
-                            onHorizonChange={setHorizon}
-                            onOpenOption={openOption}
-                            scrollTo={scrollTo}
-                            userChanges={effective.changes}
-                            activeOptionOverlays={activeOptionOverlays}
-                            onToggleOptionOverlay={toggleOptionOverlay}
-                            onClearOptionOverlays={clearOptionOverlays}
-                          />
-                        )}
-                      </div>
+                      {renderActiveScreen()}
                     </main>
 
                     {!profileOpen && (
@@ -576,6 +712,7 @@ function BrandPanel({
   onScreenChange,
   onBusinessChange,
   onResetDemo,
+  onToggleViewMode,
 }: {
   activeScreen: DemoScreen;
   businessId: BusinessId;
@@ -584,6 +721,7 @@ function BrandPanel({
   onScreenChange: (screen: DemoScreen) => void;
   onBusinessChange: (id: BusinessId) => void;
   onResetDemo: () => void;
+  onToggleViewMode?: () => void;
 }) {
   const screens: { id: DemoScreen; label: string }[] = [
     { id: "onboarding", label: "Onboarding" },
@@ -609,6 +747,20 @@ function BrandPanel({
         Previsão de caixa para pequenos negócios: veja como o saldo pode ficar nos próximos 30 ou 60
         dias, entenda o motivo e compare medidas antes de agir.
       </p>
+
+      {onToggleViewMode && (
+        <div className="mt-4">
+          <button
+            type="button"
+            onClick={onToggleViewMode}
+            className="flex w-full items-center justify-center gap-2.5 rounded-2xl bg-primary px-4 py-3 text-sm font-semibold text-white shadow-md transition hover:bg-primary-hover active:scale-[0.99]"
+          >
+            <Monitor className="size-4.5" />
+            <span>Alternar para Modo Desktop (Tela Cheia)</span>
+          </button>
+        </div>
+      )}
+
       <ul className="mt-5 space-y-2.5 text-sm text-ink">
         {[
           ["30 ou 60 dias", "cenário central e variação possível"],

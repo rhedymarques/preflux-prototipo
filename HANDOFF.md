@@ -113,6 +113,22 @@
    - Gera documento A4 autocontido de 1 página com gráfico vetorial SVG inline (curva central, banda IC 95% e curva do Plano Combinado), diagnóstico de causa-raiz, indicadores de 30d/60d, tabela comparativa das 5 opções e aviso de transparência de dados sintéticos.
    - Integrado com botões de exportação direta (`printExecutivePdfReport`) em [`src/components/PrefluxHome.tsx`](src/components/PrefluxHome.tsx) e [`src/components/ProfileScreen.tsx`](src/components/ProfileScreen.tsx).
 
+### 3.6. Layout de Aplicativo Desktop Completo (Modo Desktop / Tela Cheia)
+1. **Navegação Lateral Fixa e Topbar Executiva (`src/components/DesktopLayout.tsx`)**:
+   - Sidebar com marca Preflux, selo "MVP Ativo / Local", seletor interativo de empresas com saldo em tempo real, navegação primária com badges de alertas/boletos vencidos e botões rápidos: `＋ Novo Lançamento` e `📄 Relatório PDF Executivo`.
+   - Topbar com breadcrumb dinâmico por tela, pílula de saúde do caixa (`business.status`), alternador rápido `📱 Ver no Celular`, sino de notificações com popover dropdown e atalho de perfil.
+2. **Grades Responsivas Multi-Coluna em Todas as Telas (`AppScreens.tsx`, `PrefluxHome.tsx`, `OptionDetail.tsx`, `ProfileScreen.tsx`)**:
+   - **Início/Dashboard**: grid de 3 colunas (Saldo Hoje, Olhar à Frente e Ações Rápidas) + 2 colunas (Compromissos e Ciclo Financeiro/Prazos).
+   - **Vendas**: 2 colunas (Gráfico diário + Prazos/adquirentes e produtos).
+   - **Caixa diário**: grid 12 colunas (7 colunas para lista de transações com filtros e 5 colunas para contas a pagar com badges e estorno).
+   - **Previsão**: gráfico SVG com largura dinâmica (`ForecastChart`) que se expande automaticamente de 800px a 1200px + grid 12 colunas (7 colunas para diagnóstico, motivos, sugestão e opções; 5 colunas para simuladores de Pix e Parcelamento em tempo real).
+   - **Detalhe da Medida**: 2 colunas (Racional e passos à esquerda; Comparativo visual, Script de WhatsApp e Flywheel D+15 à direita).
+   - **Perfil**: 2 colunas (Dados do negócio e conexões à esquerda; OTP, privacidade, exportação CSV e sobre à direita). Modais de lançamento e confirmação centralizados na tela em desktop.
+3. **Alternância Suave e Detecção Automática (`App.tsx`)**:
+   - Viewport `>= 1024px` inicia automaticamente em **Modo Desktop**.
+   - Preferência salva em `localStorage` (`preflux-view-mode`).
+   - Botão de alternância presente tanto na sidebar/topbar do Desktop quanto na moldura do smartphone e no `BrandPanel`.
+
 ---
 
 ## 4. Como Visualizar e Verificar o Projeto

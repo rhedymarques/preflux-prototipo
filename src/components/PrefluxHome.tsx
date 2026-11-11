@@ -153,18 +153,62 @@ export function PrefluxHome({
   const suggested = business.options.find((o) => o.id === business.suggestion.optionId)!;
 
   return (
-    <div className="space-y-4 px-4 pb-8 pt-5">
+    <div className="space-y-4 px-4 pb-8 pt-5 md:space-y-6 md:px-0">
       {/* 1. Topo */}
-      <header>
-        <Eyebrow>Visão do negócio</Eyebrow>
-        <h1 className="mt-1 text-[28px] font-bold leading-tight tracking-tight text-ink">
-          Seu caixa, à frente
-        </h1>
-        <p className="mt-1 text-[15px] text-muted">Veja o que pode acontecer e decida com tempo.</p>
+      <header className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+        <div>
+          <Eyebrow>Visão do negócio</Eyebrow>
+          <h1 className="mt-1 text-[28px] font-bold leading-tight tracking-tight text-ink">
+            Seu caixa, à frente
+          </h1>
+          <p className="mt-1 text-[15px] text-muted">Veja o que pode acontecer e decida com tempo.</p>
+        </div>
+
+        <div className="flex items-center gap-2">
+          {/* Alternador 30/60 dias */}
+          <div
+            role="radiogroup"
+            aria-label="Período da previsão"
+            className="grid grid-cols-2 gap-1 rounded-full bg-surface-3/70 p-1"
+          >
+            {([30, 60] as const).map((h) => {
+              const on = horizon === h;
+              return (
+                <button
+                  key={h}
+                  type="button"
+                  role="radio"
+                  aria-checked={on}
+                  onClick={() => onHorizonChange(h)}
+                  className={`h-10 px-4 rounded-full text-xs font-semibold transition ${
+                    on ? "bg-white text-primary shadow-sm" : "text-muted hover:text-ink"
+                  }`}
+                >
+                  {h} dias
+                </button>
+              );
+            })}
+          </div>
+
+          <button
+            type="button"
+            onClick={() =>
+              printExecutivePdfReport({
+                business,
+                horizon,
+                activeOptionOverlays,
+              })
+            }
+            className="hidden sm:inline-flex h-10 items-center gap-1.5 rounded-full border border-primary/30 bg-white px-3.5 text-xs font-semibold text-primary shadow-sm hover:bg-surface-2 transition"
+          >
+            <FileText className="size-3.5" />
+            PDF
+          </button>
+        </div>
       </header>
 
-      {/* 2. Seletor */}
-      <div className="space-y-2">
+      {/* 2. Seletor (apenas no mobile, no desktop está na barra lateral) */}
+      <div className="space-y-2 lg:hidden">
         <BusinessSelect value={business.id} onChange={onBusinessChange} />
         {business.lowHistory && (
           <p className="flex items-start gap-2 rounded-xl border border-warn/20 bg-warn-soft px-3 py-2 text-[13px] font-medium leading-snug text-warn">
@@ -172,31 +216,6 @@ export function PrefluxHome({
             Previsão com pouco histórico: use com mais cautela
           </p>
         )}
-      </div>
-
-      {/* 3. Alternador */}
-      <div
-        role="radiogroup"
-        aria-label="Período da previsão"
-        className="grid grid-cols-2 gap-1 rounded-full bg-surface-3/70 p-1"
-      >
-        {([30, 60] as const).map((h) => {
-          const on = horizon === h;
-          return (
-            <button
-              key={h}
-              type="button"
-              role="radio"
-              aria-checked={on}
-              onClick={() => onHorizonChange(h)}
-              className={`h-11 rounded-full text-sm font-semibold transition ${
-                on ? "bg-white text-primary shadow-sm" : "text-muted hover:text-ink"
-              }`}
-            >
-              {h} dias
-            </button>
-          );
-        })}
       </div>
 
       {/* 4. Previsão */}
@@ -219,6 +238,7 @@ export function PrefluxHome({
             businessName={business.name}
             scenario={overlay?.values}
             scenarioLabel={overlay?.label}
+            height={240}
           />
         </div>
         <ul className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-muted">
@@ -312,277 +332,293 @@ export function PrefluxHome({
         )}
       </Card>
 
-      {/* 5. Situação */}
-      <Card labelledBy="situacao-title" className={`border ${status.ring}`}>
-        <div className="flex items-center justify-between gap-2">
-          <Eyebrow>Situação do negócio</Eyebrow>
-          <StatusBadge level={business.status.level} />
-        </div>
-        <div className="mt-3 flex items-start gap-3">
-          <span
-            className={`grid size-10 shrink-0 place-items-center rounded-xl ${status.bg} ${status.text}`}
-          >
-            <status.Icon aria-hidden className="size-5" />
-          </span>
-          <div>
-            <h2 id="situacao-title" className="text-[17px] font-semibold leading-snug text-ink">
-              {business.status.title}
-            </h2>
-            <p className="mt-1 text-[13px] leading-relaxed text-muted">
-              {business.status.subtitle(horizon)}
-            </p>
-          </div>
-        </div>
-        <DiagnosisBadge
-          templateId={business.templateId}
-          level={business.status.level}
-          lowHistory={business.lowHistory}
-        />
-        <dl className="mt-4 grid grid-cols-3 gap-2">
-          <Indicator
-            label={`Saldo ao fim de ${horizon} dias`}
-            value={formatBRL(summary.end.central)}
-            negative={summary.end.central < 0}
-          />
-          <Indicator
-            label="Menor saldo previsto"
-            value={formatBRL(summary.min.central)}
-            negative={summary.min.central < 0}
-          />
-          <Indicator label="Dia mais apertado" value={formatShortDate(summary.min.date)} />
-        </dl>
-        <p className="mt-3 text-xs leading-relaxed text-muted">
-          {summary.negativeDays > 0
-            ? `No cenário central, o saldo fica negativo em ${summary.negativeDays} ${
-                summary.negativeDays === 1 ? "dia" : "dias"
-              }. `
-            : ""}
-          Chance estimada de saldo negativo em {formatLongDate(summary.min.date)}:{" "}
-          <span className="font-semibold text-ink">{formatPercent(summary.probNegativeAtMin)}</span>
-          .
-        </p>
-        <button
-          type="button"
-          onClick={() =>
-            printExecutivePdfReport({
-              business,
-              horizon,
-              activeOptionOverlays,
-            })
-          }
-          className="mt-3 flex min-h-11 w-full items-center justify-center gap-2 rounded-full border border-primary/30 bg-surface-2 px-3.5 text-xs font-semibold text-primary transition hover:bg-surface-3"
-        >
-          <FileText aria-hidden className="size-4 shrink-0" />
-          Exportar Relatório Executivo de Caixa (PDF · 1 pág.)
-        </button>
-      </Card>
-
-      {/* 6. Motivos */}
-      <Card labelledBy="motivos-title">
-        <Eyebrow>Entenda a previsão</Eyebrow>
-        <SectionTitle id="motivos-title">Por que este cenário?</SectionTitle>
-        <ul className="mt-3 space-y-3">
-          {business.reasons.map((r) => (
-            <li key={r.title} className="flex gap-3">
-              <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-surface-2 text-primary">
-                <ReasonGlyph icon={r.icon} className="size-5" />
+      {/* Grid de 2 colunas no desktop para análise e simuladores */}
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+        <div className="space-y-6 lg:col-span-7">
+          {/* 5. Situação */}
+          <Card labelledBy="situacao-title" className={`border ${status.ring}`}>
+            <div className="flex items-center justify-between gap-2">
+              <Eyebrow>Situação do negócio</Eyebrow>
+              <StatusBadge level={business.status.level} />
+            </div>
+            <div className="mt-3 flex items-start gap-3">
+              <span
+                className={`grid size-10 shrink-0 place-items-center rounded-xl ${status.bg} ${status.text}`}
+              >
+                <status.Icon aria-hidden className="size-5" />
               </span>
               <div>
-                <p className="text-sm font-semibold leading-snug text-ink">{r.title}</p>
-                <p className="mt-0.5 text-[13px] leading-relaxed text-muted">{r.detail}</p>
+                <h2 id="situacao-title" className="text-[17px] font-semibold leading-snug text-ink">
+                  {business.status.title}
+                </h2>
+                <p className="mt-1 text-[13px] leading-relaxed text-muted">
+                  {business.status.subtitle(horizon)}
+                </p>
               </div>
-            </li>
-          ))}
-        </ul>
-      </Card>
-
-      {/* 7. Sugestão */}
-      <section
-        id="sugestao"
-        aria-labelledby="sugestao-title"
-        className="relative scroll-mt-3 overflow-hidden rounded-[20px] bg-gradient-to-br from-primary to-[#0866A0] p-4 text-white shadow-[0_14px_30px_-14px_rgba(8,119,183,0.7)]"
-      >
-        <div aria-hidden className="absolute -right-10 -top-12 size-40 rounded-full bg-white/10" />
-        <div
-          aria-hidden
-          className="absolute -bottom-16 right-10 size-28 rounded-full bg-accent/25"
-        />
-        <div className="relative">
-          <p className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.12em] text-white/85">
-            <Sparkles aria-hidden className="size-3.5" />
-            Sugestão para o seu caixa
-          </p>
-          <div className="mt-2 flex items-start gap-3">
-            <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-white/15">
-              <Lightbulb aria-hidden className="size-5" />
-            </span>
-            <h2
-              id="sugestao-title"
-              className="text-[20px] font-semibold leading-snug tracking-tight"
-            >
-              {business.suggestion.headline}
-            </h2>
-          </div>
-          <p className="mt-2 text-sm leading-relaxed text-white/90">{business.suggestion.why}</p>
-          <p className="mt-3 inline-flex items-center gap-2 rounded-full bg-white/15 px-3 py-1.5 text-xs font-medium">
-            Efeito estimado:{" "}
-            <span className="font-semibold tabular-nums">{formatSignedBRL(suggested.effect)}</span>{" "}
-            no dia mais apertado
-          </p>
-          <div className="mt-4 flex flex-wrap gap-2">
+            </div>
+            <DiagnosisBadge
+              templateId={business.templateId}
+              level={business.status.level}
+              lowHistory={business.lowHistory}
+            />
+            <dl className="mt-4 grid grid-cols-3 gap-2">
+              <Indicator
+                label={`Saldo ao fim de ${horizon} dias`}
+                value={formatBRL(summary.end.central)}
+                negative={summary.end.central < 0}
+              />
+              <Indicator
+                label="Menor saldo previsto"
+                value={formatBRL(summary.min.central)}
+                negative={summary.min.central < 0}
+              />
+              <Indicator label="Dia mais apertado" value={formatShortDate(summary.min.date)} />
+            </dl>
+            <p className="mt-3 text-xs leading-relaxed text-muted">
+              {summary.negativeDays > 0
+                ? `No cenário central, o saldo fica negativo em ${summary.negativeDays} ${
+                    summary.negativeDays === 1 ? "dia" : "dias"
+                  }. `
+                : ""}
+              Chance estimada de saldo negativo em {formatLongDate(summary.min.date)}:{" "}
+              <span className="font-semibold text-ink">{formatPercent(summary.probNegativeAtMin)}</span>
+              .
+            </p>
             <button
               type="button"
-              onClick={() => scrollTo("opcoes")}
-              className="inline-flex h-11 items-center gap-1.5 rounded-full bg-white px-4 text-sm font-semibold text-primary transition hover:bg-surface-2"
+              onClick={() =>
+                printExecutivePdfReport({
+                  business,
+                  horizon,
+                  activeOptionOverlays,
+                })
+              }
+              className="mt-3 flex min-h-11 w-full items-center justify-center gap-2 rounded-full border border-primary/30 bg-surface-2 px-3.5 text-xs font-semibold text-primary transition hover:bg-surface-3"
             >
-              Ver o que fazer <ArrowDown aria-hidden className="size-4" />
+              <FileText aria-hidden className="size-4 shrink-0" />
+              Exportar Relatório Executivo de Caixa (PDF · 1 pág.)
             </button>
-            {business.suggestion.optionId === "promocao" && (
-              <button
-                type="button"
-                onClick={() => onOpenOption("promocao")}
-                className="inline-flex h-11 items-center gap-1.5 rounded-full border border-white/40 px-4 text-sm font-semibold text-white transition hover:bg-white/10"
-              >
-                Entender esta campanha <ArrowRight aria-hidden className="size-4" />
-              </button>
-            )}
-          </div>
-        </div>
-      </section>
+          </Card>
 
-      {/* 8. Opções */}
-      <section id="opcoes" aria-labelledby="opcoes-title" className="scroll-mt-3 pt-2">
-        <Eyebrow>Compare antes de decidir</Eyebrow>
-        <SectionTitle id="opcoes-title">Opções para comparar</SectionTitle>
-        <p className="mt-1 text-[13px] text-muted">
-          Efeito estimado no saldo do dia mais apertado.
-        </p>
-        <ul className="mt-3 space-y-2.5">
-          {OPTION_ORDER.map((id) => {
-            const opt = business.options.find((o) => o.id === id)!;
-            const content = getOptionContent(id, business);
-            const rec = opt.recommended;
-            const blocked = id === "promocao" && business.promotion.status === "blocked";
-            const isProjected = activeOptionOverlays.includes(id);
-            return (
-              <li key={id}>
+          {/* 6. Motivos */}
+          <Card labelledBy="motivos-title">
+            <Eyebrow>Entenda a previsão</Eyebrow>
+            <SectionTitle id="motivos-title">Por que este cenário?</SectionTitle>
+            <ul className="mt-3 space-y-3">
+              {business.reasons.map((r) => (
+                <li key={r.title} className="flex gap-3">
+                  <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-surface-2 text-primary">
+                    <ReasonGlyph icon={r.icon} className="size-5" />
+                  </span>
+                  <div>
+                    <p className="text-sm font-semibold leading-snug text-ink">{r.title}</p>
+                    <p className="mt-0.5 text-[13px] leading-relaxed text-muted">{r.detail}</p>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </Card>
+
+          {/* 7. Sugestão */}
+          <section
+            id="sugestao"
+            aria-labelledby="sugestao-title"
+            className="relative scroll-mt-3 overflow-hidden rounded-[20px] bg-gradient-to-br from-primary to-[#0866A0] p-4 text-white shadow-[0_14px_30px_-14px_rgba(8,119,183,0.7)]"
+          >
+            <div aria-hidden className="absolute -right-10 -top-12 size-40 rounded-full bg-white/10" />
+            <div
+              aria-hidden
+              className="absolute -bottom-16 right-10 size-28 rounded-full bg-accent/25"
+            />
+            <div className="relative">
+              <p className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.12em] text-white/85">
+                <Sparkles aria-hidden className="size-3.5" />
+                Sugestão para o seu caixa
+              </p>
+              <div className="mt-2 flex items-start gap-3">
+                <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-white/15">
+                  <Lightbulb aria-hidden className="size-5" />
+                </span>
+                <h2
+                  id="sugestao-title"
+                  className="text-[20px] font-semibold leading-snug tracking-tight"
+                >
+                  {business.suggestion.headline}
+                </h2>
+              </div>
+              <p className="mt-2 text-sm leading-relaxed text-white/90">{business.suggestion.why}</p>
+              <p className="mt-3 inline-flex items-center gap-2 rounded-full bg-white/15 px-3 py-1.5 text-xs font-medium">
+                Efeito estimado:{" "}
+                <span className="font-semibold tabular-nums">{formatSignedBRL(suggested.effect)}</span>{" "}
+                no dia mais apertado
+              </p>
+              <div className="mt-4 flex flex-wrap gap-2">
                 <button
                   type="button"
-                  onClick={() => onOpenOption(id)}
-                  aria-label={`${content.title}. ${rec ? "Opção indicada." : blocked ? "Não indicada neste momento." : "Não indicada."} Efeito estimado ${
-                    opt.effect ? formatSignedBRL(opt.effect) : "sem mudança"
-                  }. Ver detalhes.`}
-                  className={`group w-full rounded-2xl border p-3.5 text-left transition ${
-                    isProjected
-                      ? "border-accent/60 bg-accent-soft/30 shadow-card ring-1 ring-accent/30"
-                      : rec
-                        ? "border-primary/40 bg-white shadow-card ring-1 ring-primary/15"
-                        : "border-line bg-surface hover:bg-white"
-                  }`}
+                  onClick={() => scrollTo("opcoes")}
+                  className="inline-flex h-11 items-center gap-1.5 rounded-full bg-white px-4 text-sm font-semibold text-primary transition hover:bg-surface-2"
                 >
-                  <div className="flex items-start gap-3">
-                    <span
-                      className={`grid size-10 shrink-0 place-items-center rounded-xl ${
+                  Ver o que fazer <ArrowDown aria-hidden className="size-4" />
+                </button>
+                {business.suggestion.optionId === "promocao" && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenOption("promocao")}
+                    className="inline-flex h-11 items-center gap-1.5 rounded-full border border-white/40 px-4 text-sm font-semibold text-white transition hover:bg-white/10"
+                  >
+                    Entender esta campanha <ArrowRight aria-hidden className="size-4" />
+                  </button>
+                )}
+              </div>
+            </div>
+          </section>
+
+          {/* 8. Opções */}
+          <section id="opcoes" aria-labelledby="opcoes-title" className="scroll-mt-3 pt-2">
+            <Eyebrow>Compare antes de decidir</Eyebrow>
+            <SectionTitle id="opcoes-title">Opções para comparar</SectionTitle>
+            <p className="mt-1 text-[13px] text-muted">
+              Efeito estimado no saldo do dia mais apertado.
+            </p>
+            <ul className="mt-3 space-y-2.5">
+              {OPTION_ORDER.map((id) => {
+                const opt = business.options.find((o) => o.id === id)!;
+                const content = getOptionContent(id, business);
+                const rec = opt.recommended;
+                const blocked = id === "promocao" && business.promotion.status === "blocked";
+                const isProjected = activeOptionOverlays.includes(id);
+                return (
+                  <li key={id}>
+                    <button
+                      type="button"
+                      onClick={() => onOpenOption(id)}
+                      aria-label={`${content.title}. ${rec ? "Opção indicada." : blocked ? "Não indicada neste momento." : "Não indicada."} Efeito estimado ${
+                        opt.effect ? formatSignedBRL(opt.effect) : "sem mudança"
+                      }. Ver detalhes.`}
+                      className={`group w-full rounded-2xl border p-3.5 text-left transition ${
                         isProjected
-                          ? "bg-accent text-white"
+                          ? "border-accent/60 bg-accent-soft/30 shadow-card ring-1 ring-accent/30"
                           : rec
-                            ? "bg-primary text-white"
-                            : "bg-white text-muted ring-1 ring-line"
+                            ? "border-primary/40 bg-white shadow-card ring-1 ring-primary/15"
+                            : "border-line bg-surface hover:bg-white"
                       }`}
                     >
-                      <OptionGlyph id={id} className="size-5" />
-                    </span>
-                    <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                      <div className="flex items-start gap-3">
                         <span
-                          className={`text-sm font-semibold leading-snug ${rec || isProjected ? "text-ink" : "text-ink/80"}`}
+                          className={`grid size-10 shrink-0 place-items-center rounded-xl ${
+                            isProjected
+                              ? "bg-accent text-white"
+                              : rec
+                                ? "bg-primary text-white"
+                                : "bg-white text-muted ring-1 ring-line"
+                          }`}
                         >
-                          {content.title}
+                          <OptionGlyph id={id} className="size-5" />
                         </span>
-                        {rec && (
-                          <span className="rounded-full bg-surface-3 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-primary">
-                            Indicada
-                          </span>
-                        )}
-                        {blocked && (
-                          <span className="rounded-full bg-warn-soft px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-warn">
-                            Não indicada neste momento
-                          </span>
-                        )}
-                      </div>
-                      <p className="mt-0.5 text-xs leading-snug text-muted">{content.short}</p>
-                    </div>
-                    <div className="flex shrink-0 flex-col items-end gap-1.5 text-right">
-                      <span
-                        className={`block text-sm font-semibold tabular-nums ${rec || isProjected ? "text-primary-strong" : "text-ink/75"}`}
-                      >
-                        {opt.effect ? formatSignedBRL(opt.effect) : "Sem mudança"}
-                      </span>
-                      <div className="flex items-center gap-1.5">
-                        {opt.effect !== 0 && (
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              onToggleOptionOverlay?.(id);
-                            }}
-                            className={`rounded-full px-2 py-0.5 text-[10px] font-bold transition ${
-                              isProjected
-                                ? "bg-accent text-white shadow-sm"
-                                : "border border-line bg-white text-muted hover:border-primary hover:text-primary"
-                            }`}
-                            aria-label={
-                              isProjected
-                                ? `Remover ${content.title} do gráfico`
-                                : `Projetar ${content.title} no gráfico`
-                            }
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                            <span
+                              className={`text-sm font-semibold leading-snug ${rec || isProjected ? "text-ink" : "text-ink/80"}`}
+                            >
+                              {content.title}
+                            </span>
+                            {rec && (
+                              <span className="rounded-full bg-surface-3 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-primary">
+                                Indicada
+                              </span>
+                            )}
+                            {blocked && (
+                              <span className="rounded-full bg-warn-soft px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-warn">
+                                Não indicada neste momento
+                              </span>
+                            )}
+                          </div>
+                          <p className="mt-0.5 text-xs leading-snug text-muted">{content.short}</p>
+                        </div>
+                        <div className="flex shrink-0 flex-col items-end gap-1.5 text-right">
+                          <span
+                            className={`block text-sm font-semibold tabular-nums ${rec || isProjected ? "text-primary-strong" : "text-ink/75"}`}
                           >
-                            {isProjected ? "✓ No gráfico" : "+ Projetar"}
-                          </button>
-                        )}
-                        <span className="inline-flex min-h-6 items-center gap-0.5 text-xs font-semibold text-primary group-hover:underline">
-                          Ver <ChevronRight aria-hidden className="size-3.5" />
-                        </span>
+                            {opt.effect ? formatSignedBRL(opt.effect) : "Sem mudança"}
+                          </span>
+                          <div className="flex items-center gap-1.5">
+                            {opt.effect !== 0 && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onToggleOptionOverlay?.(id);
+                                }}
+                                className={`rounded-full px-2 py-0.5 text-[10px] font-bold transition ${
+                                  isProjected
+                                    ? "bg-accent text-white shadow-sm"
+                                    : "border border-line bg-white text-muted hover:border-primary hover:text-primary"
+                                }`}
+                                aria-label={
+                                  isProjected
+                                    ? `Remover ${content.title} do gráfico`
+                                    : `Projetar ${content.title} no gráfico`
+                                }
+                              >
+                                {isProjected ? "✓ No gráfico" : "+ Projetar"}
+                              </button>
+                            )}
+                            <span className="inline-flex min-h-6 items-center gap-0.5 text-xs font-semibold text-primary group-hover:underline">
+                              Ver <ChevronRight aria-hidden className="size-3.5" />
+                            </span>
+                          </div>
+                        </div>
                       </div>
-                    </div>
-                  </div>
-                  {!rec && (
-                    <p className="mt-2.5 border-t border-line pt-2 text-xs leading-snug text-muted">
-                      <span className="font-semibold text-ink/75">Por que não foi indicada: </span>
-                      {blocked ? business.promotion.blockedReason : opt.why}
-                    </p>
-                  )}
-                </button>
-              </li>
-            );
-          })}
-        </ul>
-      </section>
+                      {!rec && (
+                        <p className="mt-2.5 border-t border-line pt-2 text-xs leading-snug text-muted">
+                          <span className="font-semibold text-ink/75">Por que não foi indicada: </span>
+                          {blocked ? business.promotion.blockedReason : opt.why}
+                        </p>
+                      )}
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
 
-      {/* 9 e 10. Simuladores */}
-      <PixSimulator
-        business={business}
-        horizon={horizon}
-        discount={pixDiscount}
-        onDiscountChange={(v) => {
-          onClearOptionOverlays?.();
-          setPixDiscount(v);
-          setActiveSim("pix");
-        }}
-      />
-      <InstallmentSimulator
-        business={business}
-        horizon={horizon}
-        maxInstallments={maxInstallments}
-        onMaxChange={(v) => {
-          onClearOptionOverlays?.();
-          setMaxInstallments(v);
-          setActiveSim("parcelas");
-        }}
-      />
+          {/* 11. Acordeão */}
+          <MethodAccordion />
+        </div>
 
-      {/* 11. Acordeão */}
-      <MethodAccordion />
+        <div className="space-y-6 lg:col-span-5">
+          <div className="rounded-2xl border border-primary/20 bg-primary/5 p-4">
+            <p className="text-xs font-bold uppercase tracking-wider text-primary">
+              Simulação de Medidas em Tempo Real
+            </p>
+            <p className="mt-1 text-xs text-muted">
+              Altere os parâmetros abaixo para testar o efeito de cada medida diretamente na linha laranja pontilhada do gráfico de previsão.
+            </p>
+          </div>
+
+          {/* 9 e 10. Simuladores */}
+          <PixSimulator
+            business={business}
+            horizon={horizon}
+            discount={pixDiscount}
+            onDiscountChange={(v) => {
+              onClearOptionOverlays?.();
+              setPixDiscount(v);
+              setActiveSim("pix");
+            }}
+          />
+          <InstallmentSimulator
+            business={business}
+            horizon={horizon}
+            maxInstallments={maxInstallments}
+            onMaxChange={(v) => {
+              onClearOptionOverlays?.();
+              setMaxInstallments(v);
+              setActiveSim("parcelas");
+            }}
+          />
+        </div>
+      </div>
 
       {/* 12. Rodapé */}
       <SyntheticFooter />
