@@ -535,3 +535,20 @@ test("Data real no negócio personalizado: saldo datado, contas vencidas e lanç
   assert.equal(businessToday(bar), START_DATE);
   assert.equal(bar.forecast[0].date, START_DATE);
 });
+
+test("Negócio personalizado: o saldo de hoje é exatamente o saldo informado", () => {
+  const profile = {
+    name: "Padaria Teste",
+    segment: "Alimentação" as const,
+    tenure: "Mais de 2 anos" as const,
+    source: "manual" as const,
+    bills: [{ id: "b1", label: "Aluguel", amount: 3000, day: 5 }],
+    initialBalance: 4800,
+    monthlySales: 30000,
+  };
+  assert.equal(buildCustomBusiness(profile).data.currentBalance, 4800);
+  assert.equal(buildCustomBusiness(profile, null, "2026-11-11").data.currentBalance, 4800);
+  // Mesmo com conta vencida desde a data do saldo: só cai quando a conta é baixada.
+  const stale = buildCustomBusiness({ ...profile, balanceDate: "2026-11-01" }, null, "2026-11-11");
+  assert.equal(stale.data.currentBalance, 4800);
+});

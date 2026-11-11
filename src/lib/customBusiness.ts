@@ -303,6 +303,7 @@ export function buildCustomBusiness(
     seed: 909,
     today,
     balanceDate,
+    currentBalance: startBalance,
   });
   return { business, data };
 }
