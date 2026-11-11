@@ -164,3 +164,33 @@ export function SyntheticFooter({ className = "" }: { className?: string }) {
   );
 }
 
+
+/**
+ * Aviso do negócio personalizado quando o saldo informado está velho: sem extrato importado, o
+ * saldo só avança pelos lançamentos registrados, então a previsão perde precisão com o tempo.
+ */
+export function StaleBalanceNotice({
+  today,
+  balanceDate,
+}: {
+  today?: string;
+  balanceDate?: string;
+}) {
+  if (!today || !balanceDate) return null;
+  const days = Math.round(
+    (new Date(`${today}T12:00:00Z`).getTime() - new Date(`${balanceDate}T12:00:00Z`).getTime()) /
+      86_400_000,
+  );
+  if (days < 7) return null;
+  const [y, m, d] = balanceDate.split("-");
+  return (
+    <p
+      role="status"
+      className="rounded-xl border border-warn/25 bg-warn-soft px-3 py-2 text-[13px] leading-snug text-warn"
+    >
+      <strong>Saldo informado há {days} dias</strong> (em {d}/{m}/{y}). Desde então a previsão só
+      considera os lançamentos que você registrou. Atualize o saldo em Configurações &amp; Perfil
+      para manter a previsão fiel.
+    </p>
+  );
+}

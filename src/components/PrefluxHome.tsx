@@ -43,6 +43,7 @@ import {
   OptionGlyph,
   ReasonGlyph,
   SectionTitle,
+  StaleBalanceNotice,
   StatusBadge,
   SyntheticFooter,
   statusStyles,
@@ -230,6 +231,8 @@ export function PrefluxHome({
           </p>
         )}
       </div>
+
+      <StaleBalanceNotice today={business.today} balanceDate={business.balanceDate} />
 
       {/* 4. Previsão */}
       <Card id="previsao" labelledBy="previsao-title">

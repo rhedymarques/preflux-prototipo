@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import os
 import time
+from datetime import date
 import uuid
 from typing import Any, Dict, List, Optional
 
@@ -146,9 +147,23 @@ def _verify_cron_secret(x_cron_secret: Optional[str]) -> None:
         raise HTTPException(status_code=403, detail="Chave PREFLUX_CRON_SECRET inválida para job agendado.")
 
 
-def _forecast_with_rag(state: Dict[str, Any]) -> Dict[str, Any]:
+def _parse_base_date(raw: Optional[str]) -> Optional[date]:
+    """
+    Data que o cliente trata como "hoje" (YYYY-MM-DD). Só é aceita dentro da janela coberta pelo
+    calendário bancário (2025–2027); qualquer outro valor cai na data de referência padrão.
+    """
+    if not raw:
+        return None
+    try:
+        parsed = date.fromisoformat(str(raw)[:10])
+    except ValueError:
+        return None
+    return parsed if date(2025, 1, 1) <= parsed <= date(2027, 10, 31) else None
+
+
+def _forecast_with_rag(state: Dict[str, Any], base_date: Optional[date] = None) -> Dict[str, Any]:
     rag = segment_outcome_stats(state.get("segment"))
-    return generate_mvp_forecast(state, rag_stats=rag)
+    return generate_mvp_forecast(state, base_date=base_date, rag_stats=rag)
 
 
 # =============================================================================
@@ -236,13 +251,15 @@ def logout_session(ctx: Dict[str, str] = Depends(require_auth)) -> Dict[str, Any
 # Rotas Multi-Tenant da Empresa e Previsão
 # =============================================================================
 @app.get("/api/company")
-def read_company(ctx: Dict[str, str] = Depends(require_auth)) -> Dict[str, Any]:
+def read_company(
+    baseDate: Optional[str] = None, ctx: Dict[str, str] = Depends(require_auth)
+) -> Dict[str, Any]:
     state = get_company_state(ctx["company_id"], ctx["user_id"])
     if not state:
         raise HTTPException(status_code=404, detail="Empresa não encontrada.")
     return {
         "company": state,
-        "mvpForecast": _forecast_with_rag(state),
+        "mvpForecast": _forecast_with_rag(state, _parse_base_date(baseDate)),
     }
 
 

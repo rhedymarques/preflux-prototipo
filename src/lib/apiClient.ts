@@ -290,12 +290,13 @@ export function parseServerForecast(bundle: unknown): ServerForecast | null {
  * Busca a curva de 60 dias calculada pelo backend (Walk-Forward + Monte Carlo) para a empresa
  * da sessão. Retorna `null` sem sessão real, com a API fora do ar ou com resposta inesperada.
  */
-export async function fetchServerForecast(): Promise<ServerForecast | null> {
+export async function fetchServerForecast(baseDate?: string): Promise<ServerForecast | null> {
   const session = loadMvpSession();
   if (!session || session.token.startsWith("local_token_")) return null;
   try {
+    const query = baseDate ? `?baseDate=${encodeURIComponent(baseDate)}` : "";
     const res = await fetchWithTimeout(
-      "/api/company",
+      `/api/company${query}`,
       { method: "GET", headers: { Authorization: `Bearer ${session.token}` } },
       6000,
     );

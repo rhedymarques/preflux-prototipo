@@ -27,7 +27,7 @@ import {
 } from "../lib/format";
 import { summarize } from "../lib/forecast";
 import { printExecutivePdfReport } from "../lib/report";
-import { START_DATE, type Business, type BusinessId, type OptionId, type Payable } from "../data/mockData";
+import { businessToday, type Business, type BusinessId, type OptionId, type Payable } from "../data/mockData";
 import type { CustomProfile } from "../lib/customBusiness";
 import { PrefluxBrand, PrefluxIcon } from "./PrefluxBrand";
 
@@ -194,10 +194,15 @@ export function DesktopLayout({
           <p className="mt-1 text-[11px] text-muted">Previsão de caixa para pequenos negócios</p>
           <p
             className="mt-1.5 inline-flex items-center gap-1.5 rounded-full bg-surface-2 px-2 py-0.5 text-[10px] font-semibold text-muted"
-            title="A demonstração usa dados sintéticos ancorados em uma data de referência fixa. Todas as telas tratam esse dia como “hoje”."
+            title={
+              business.today
+                ? "Este negócio usa a data real do seu dispositivo. As vendas e movimentações exibidas continuam sendo simuladas a partir do que você informou."
+                : "A demonstração usa dados sintéticos ancorados em uma data de referência fixa. Todas as telas tratam esse dia como “hoje”."
+            }
           >
             <span aria-hidden className="size-1.5 rounded-full bg-accent" />
-            Dados sintéticos · hoje = {formatShortDate(START_DATE)}/{START_DATE.slice(0, 4)}
+            {business.today ? "Data real" : "Dados sintéticos"} · hoje ={" "}
+            {formatShortDate(businessToday(business))}/{businessToday(business).slice(0, 4)}
           </p>
         </div>
 
