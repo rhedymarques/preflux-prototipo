@@ -1,0 +1,13 @@
+{
+  "_comment": "Premissas sintéticas por segmento, compartilhadas pelo backend (backend/engine.py) e pelo frontend (src/lib/segmentPriors.ts). grossMargin = margem bruta (1 - custo variável/vendas); typicalNetMargin = sobra típica depois de todas as despesas; sigmaRatio = dispersão diária em fração do faturamento mensal.",
+  "segments": {
+    "Bar e restaurante": { "templateId": "bar", "weekendBoost": 1.38, "cardShare": 0.48, "grossMargin": 0.56, "typicalNetMargin": 0.10, "sigmaRatio": 0.0169 },
+    "Loja de roupas": { "templateId": "loja", "weekendBoost": 1.24, "cardShare": 0.68, "grossMargin": 0.52, "typicalNetMargin": 0.12, "sigmaRatio": 0.0179 },
+    "Mercado de bairro": { "templateId": "mercado", "weekendBoost": 1.18, "cardShare": 0.42, "grossMargin": 0.24, "typicalNetMargin": 0.04, "sigmaRatio": 0.0136 },
+    "Alimentação": { "templateId": "cafe", "weekendBoost": 1.15, "cardShare": 0.45, "grossMargin": 0.48, "typicalNetMargin": 0.09, "sigmaRatio": 0.0321 },
+    "Outro": { "templateId": "cafe", "weekendBoost": 1.10, "cardShare": 0.45, "grossMargin": 0.45, "typicalNetMargin": 0.09, "sigmaRatio": 0.0297 }
+  },
+  "defaultSegment": "Bar e restaurante",
+  "daysPerMonth": 30.4,
+  "mondayFactor": 0.78
+}

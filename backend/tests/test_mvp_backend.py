@@ -477,5 +477,48 @@ class TestPrefluxMvpBackend(unittest.TestCase):
         self.assertEqual(stats["byOption"]["fornecedor"]["successRate"], 1.0)
 
 
+    def test_cost_structure_shared_priors_and_calibration(self) -> None:
+        """Premissas compartilhadas com o frontend: sem dupla contagem, sem salto e total coerente."""
+        from backend.engine import DAYS_PER_MONTH, SEGMENT_PRIORS, resolve_cost_structure
+
+        prior = SEGMENT_PRIORS["Alimentação"]
+        monthly = 30000.0
+        # Mesmos números esperados no teste do frontend (tests/engine.test.ts): paridade entre os motores.
+        none = resolve_cost_structure(monthly, prior, 0.0)
+        self.assertAlmostEqual(none["typicalMonthlyOverhead"], 11700.0, places=2)
+        self.assertAlmostEqual(none["variableDailyCost"] * DAYS_PER_MONTH, 15600.0, places=2)
+        self.assertAlmostEqual(none["dailyCost"] * DAYS_PER_MONTH, 27300.0, places=2)
+
+        # Contas abaixo do típico substituem a estimativa: o total mensal de custos não muda.
+        partial = resolve_cost_structure(monthly, prior, 5000.0)
+        self.assertAlmostEqual(partial["dailyCost"] * DAYS_PER_MONTH + 5000.0, 27300.0, places=2)
+        # Contas acima do típico: nada fica diluído e o total cresce com o que foi cadastrado.
+        heavy = resolve_cost_structure(monthly, prior, 15000.0)
+        self.assertAlmostEqual(heavy["unlistedOverheadDaily"], 0.0)
+        self.assertAlmostEqual(heavy["dailyCost"] * DAYS_PER_MONTH + 15000.0, 30600.0, places=2)
+
+        # A curva de 60 dias respeita o faturamento informado: sem contas, o saldo sobe perto da
+        # sobra típica do segmento (9% de 2 meses = R$ 5.400), e não o faturamento inteiro.
+        base = {
+            "name": "Padaria Teste", "segment": "Alimentação", "tenure": "Mais de 2 anos",
+            "initialBalance": 5000.0, "monthlySales": monthly, "historyDays": 120, "bills": [],
+        }
+        res = generate_mvp_forecast(base, base_date=date(2026, 9, 15))
+        self.assertEqual(res["coverageMode"], "sales_only")
+        gain = res["forecast"][-1]["central"] - 5000.0
+        self.assertGreater(gain, 0.0)
+        self.assertLess(gain, monthly * 2 * 0.2)
+
+        # Cadastrar contas dentro do típico muda o formato da curva, não o patamar final.
+        with_bills = dict(base, bills=[
+            {"id": "b1", "label": "Aluguel", "amount": 3000.0, "day": 5},
+            {"id": "b2", "label": "Folha de pagamento", "amount": 4000.0, "day": 5},
+        ])
+        res_bills = generate_mvp_forecast(with_bills, base_date=date(2026, 9, 15))
+        self.assertEqual(res_bills["coverageMode"], "full_cash")
+        diff = abs(res_bills["forecast"][-1]["central"] - res["forecast"][-1]["central"])
+        self.assertLess(diff, monthly * 2 * 0.06)
+
+
 if __name__ == "__main__":
     unittest.main()

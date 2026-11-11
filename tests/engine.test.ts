@@ -383,3 +383,46 @@ test("Curva do servidor: resposta da API vira a curva do negócio personalizado 
   assert.equal(parseServerForecast({ forecast: [{ date: "x", central: "abc" }], model: {} }), null);
   assert.equal(parseServerForecast(null), null);
 });
+
+test("Premissas compartilhadas: custos sem dupla contagem e série local no patamar do faturamento informado", async () => {
+  const { resolveCostStructure, segmentPrior, DAYS_PER_MONTH } = await import("../src/lib/segmentPriors.ts");
+
+  const prior = segmentPrior("Alimentação");
+  const monthly = 30000;
+  // Mesmos números esperados no teste do backend (test_cost_structure_shared_priors_and_calibration).
+  const none = resolveCostStructure(monthly, prior, 0);
+  assert.ok(Math.abs(none.typicalMonthlyOverhead - 11700) < 0.01);
+  assert.ok(Math.abs(none.variableDailyCost * DAYS_PER_MONTH - 15600) < 0.01);
+  assert.ok(Math.abs(none.dailyCost * DAYS_PER_MONTH - 27300) < 0.01);
+
+  const partial = resolveCostStructure(monthly, prior, 5000);
+  assert.ok(Math.abs(partial.dailyCost * DAYS_PER_MONTH + 5000 - 27300) < 0.01);
+  const heavy = resolveCostStructure(monthly, prior, 15000);
+  assert.equal(heavy.unlistedOverheadDaily, 0);
+  assert.ok(Math.abs(heavy.dailyCost * DAYS_PER_MONTH + 15000 - 30600) < 0.01);
+  assert.equal(segmentPrior("Segmento inexistente").templateId, "bar");
+
+  const profile = {
+    name: "Padaria Teste",
+    segment: "Alimentação" as const,
+    tenure: "Mais de 2 anos" as const,
+    source: "manual" as const,
+    bills: [] as { id: string; label: string; amount: number; day: number }[],
+    initialBalance: 5000,
+    monthlySales: monthly,
+  };
+  const end = (p: typeof profile) => buildCustomBusiness(p).business.forecast[59].central;
+
+  // Sem contas: o saldo sobe perto da sobra típica (9% de 2 meses), não o faturamento inteiro.
+  const gain = end(profile) - 5000;
+  assert.ok(gain > 0 && gain < monthly * 2 * 0.2, `ganho de 60 dias fora do esperado: ${gain}`);
+
+  // Contas dentro do típico mudam o formato, não o patamar; contas acima do típico derrubam o saldo.
+  const typicalBills = [
+    { id: "b1", label: "Aluguel", amount: 3000, day: 5 },
+    { id: "b2", label: "Folha de pagamento", amount: 4000, day: 5 },
+  ];
+  assert.ok(Math.abs(end({ ...profile, bills: typicalBills }) - end(profile)) < monthly * 2 * 0.06);
+  const heavyBills = [...typicalBills, { id: "b3", label: "Fornecedor", amount: 12000, day: 10 }];
+  assert.ok(end({ ...profile, bills: heavyBills }) < end(profile) - 8000);
+});
