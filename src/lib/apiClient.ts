@@ -1,4 +1,5 @@
 import type { CustomProfile } from "./customBusiness";
+import type { ForecastPoint, ForecastSource } from "../data/mockData";
 
 export interface MvpSession {
   token: string;
@@ -37,6 +38,9 @@ export function loadMvpSession(): MvpSession | null {
   }
 }
 
+/** Evento disparado quando a sessão do MVP muda (login/logout), para recarregar a previsão do servidor. */
+export const SESSION_CHANGED_EVENT = "preflux-session-changed";
+
 export function saveMvpSession(session: MvpSession | null): void {
   if (typeof window === "undefined") return;
   try {
@@ -47,6 +51,11 @@ export function saveMvpSession(session: MvpSession | null): void {
     }
   } catch {
     // Ignora storage bloqueado
+  }
+  try {
+    window.dispatchEvent(new Event(SESSION_CHANGED_EVENT));
+  } catch {
+    // Ambiente sem eventos de janela
   }
 }
 
@@ -231,6 +240,68 @@ export async function fetchServerForecastMeta(): Promise<ServerForecastMeta | nu
       probAnyNegative: Number(f.monteCarlo.probAnyNegative || 0),
       engineMode: String(f.recommendations?.engineMode || "deterministic-local-copilot"),
     };
+  } catch {
+    return null;
+  }
+}
+
+export interface ServerForecast {
+  points: ForecastPoint[];
+  source: ForecastSource;
+}
+
+/** Converte o `mvpForecast` da API na curva usada pelo gráfico; `null` se o formato não servir. */
+export function parseServerForecast(bundle: unknown): ServerForecast | null {
+  const f = bundle as {
+    forecast?: unknown;
+    model?: Record<string, unknown>;
+    monteCarlo?: Record<string, unknown>;
+  } | null;
+  if (!f || !Array.isArray(f.forecast) || !f.model) return null;
+  const points: ForecastPoint[] = [];
+  for (const raw of f.forecast as Record<string, unknown>[]) {
+    const central = Number(raw?.central);
+    const lower = Number(raw?.lower);
+    const upper = Number(raw?.upper);
+    if (typeof raw?.date !== "string" || ![central, lower, upper].every(Number.isFinite))
+      return null;
+    points.push({
+      date: raw.date,
+      central: Math.round(central),
+      lower: Math.round(Math.min(lower, central)),
+      upper: Math.round(Math.max(upper, central)),
+    });
+  }
+  if (!points.length) return null;
+  return {
+    points,
+    source: {
+      modelName: String(f.model.name || "RandomForestRegressor"),
+      mae: Number(f.model.mae || 0),
+      baselineMae: Number(f.model.baselineMae || 0),
+      improvementPct: Number(f.model.improvementPct || 0),
+      historySource: String(f.model.historySource || "segment_prior_calibrated"),
+      monteCarloPaths: Number(f.monteCarlo?.paths || 2000),
+    },
+  };
+}
+
+/**
+ * Busca a curva de 60 dias calculada pelo backend (Walk-Forward + Monte Carlo) para a empresa
+ * da sessão. Retorna `null` sem sessão real, com a API fora do ar ou com resposta inesperada.
+ */
+export async function fetchServerForecast(): Promise<ServerForecast | null> {
+  const session = loadMvpSession();
+  if (!session || session.token.startsWith("local_token_")) return null;
+  try {
+    const res = await fetchWithTimeout(
+      "/api/company",
+      { method: "GET", headers: { Authorization: `Bearer ${session.token}` } },
+      6000,
+    );
+    if (!res.ok) return null;
+    const data = await res.json();
+    return parseServerForecast(data?.mvpForecast);
   } catch {
     return null;
   }

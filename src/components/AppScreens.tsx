@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import {
   ArrowDownLeft,
   ArrowRight,
@@ -15,6 +15,7 @@ import {
   QrCode,
   ReceiptText,
   RotateCcw,
+  Search,
   ShoppingBag,
   Trash2,
   TrendingUp,
@@ -660,6 +661,10 @@ export function CashScreen({
   const [payableTab, setPayableTab] = useState<"open" | "paid">("open");
   const [txFilter, setTxFilter] = useState<"all" | "in" | "out">("all");
   const [date, setDate] = useState(START_DATE);
+  const [period, setPeriod] = useState<1 | 7 | 14>(1);
+  const [query, setQuery] = useState("");
+  const [sort, setSort] = useState<"recent" | "high" | "low">("recent");
+  const searchRef = useRef<HTMLInputElement>(null);
   useEffect(() => {
     if (openRequest === 0) return;
     setSheetPreset(preset);
@@ -671,10 +676,29 @@ export function CashScreen({
 
   const firstDay = isoAddDays(START_DATE, -13);
   const lastDay = isoAddDays(START_DATE, 59);
-  const day = data.transactions.filter((t) => t.date === date);
-  const filteredDay = day.filter((t) =>
-    txFilter === "all" ? true : txFilter === "in" ? t.amount > 0 : t.amount < 0,
-  );
+  const periodStart = isoAddDays(date, -(period - 1));
+  const day = data.transactions.filter((t) => t.date >= periodStart && t.date <= date);
+  const needle = normalizeText(query.trim());
+  const filteredDay = day
+    .filter((t) => (txFilter === "all" ? true : txFilter === "in" ? t.amount > 0 : t.amount < 0))
+    .filter(
+      (t) =>
+        !needle ||
+        normalizeText(`${t.description} ${t.category} ${t.payment} ${t.origin}`).includes(needle),
+    )
+    .sort((a, b) =>
+      sort === "recent"
+        ? b.date.localeCompare(a.date)
+        : sort === "high"
+          ? Math.abs(b.amount) - Math.abs(a.amount)
+          : Math.abs(a.amount) - Math.abs(b.amount),
+    );
+  const rangeLabel =
+    period === 1
+      ? date === START_DATE
+        ? "Hoje"
+        : formatDayLabel(date)
+      : `${dateBR(periodStart)} a ${dateBR(date)}`;
   const entries = day.filter((t) => t.amount > 0).reduce((s, t) => s + t.amount, 0);
   const exits = day.filter((t) => t.amount < 0).reduce((s, t) => s + Math.abs(t.amount), 0);
   const payables =
@@ -696,10 +720,13 @@ export function CashScreen({
       if (isTypingTarget(e.target) || document.querySelector('[role="dialog"]')) return;
       // O gráfico e os grupos de opções usam as setas quando estão em foco.
       const el = e.target as HTMLElement | null;
-      if (el?.closest?.('svg[role="img"], [role="radiogroup"], [role="tablist"]')) return;
-      if (e.key === "ArrowLeft") setDate((d) => (d > firstDay ? isoAddDays(d, -1) : d));
-      else if (e.key === "ArrowRight") setDate((d) => (d < lastDay ? isoAddDays(d, 1) : d));
+      const arrowsTaken = !!el?.closest?.('svg[role="img"], [role="radiogroup"], [role="tablist"]');
+      if (e.key === "ArrowLeft" && !arrowsTaken)
+        setDate((d) => (d > firstDay ? isoAddDays(d, -1) : d));
+      else if (e.key === "ArrowRight" && !arrowsTaken)
+        setDate((d) => (d < lastDay ? isoAddDays(d, 1) : d));
       else if (e.key.toLowerCase() === "t") setDate(START_DATE);
+      else if (e.key === "/") searchRef.current?.focus();
       else return;
       e.preventDefault();
     };
@@ -798,10 +825,80 @@ export function CashScreen({
         </button>
       )}
 
+      {/* Desktop: período, busca e ordenação das movimentações */}
+      <div className="hidden flex-wrap items-center gap-3 lg:flex">
+        <div
+          className="grid grid-cols-3 gap-1 rounded-full bg-surface-3/70 p-1"
+          role="radiogroup"
+          aria-label="Período das movimentações"
+        >
+          {(
+            [
+              [1, "Dia"],
+              [7, "7 dias"],
+              [14, "14 dias"],
+            ] as const
+          ).map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              role="radio"
+              aria-checked={period === id}
+              onClick={() => setPeriod(id)}
+              className={`h-9 rounded-full px-4 text-xs font-semibold transition ${
+                period === id ? "bg-white text-primary shadow-sm" : "text-muted hover:text-ink"
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        <label className="relative min-w-56 flex-1">
+          <span className="sr-only">Buscar nas movimentações</span>
+          <Search
+            aria-hidden
+            className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-muted"
+          />
+          <input
+            ref={searchRef}
+            type="search"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key !== "Escape") return;
+              e.preventDefault();
+              if (query) setQuery("");
+              else e.currentTarget.blur();
+            }}
+            placeholder="Buscar por descrição, categoria ou forma de pagamento"
+            className="h-11 w-full rounded-full border border-line bg-white pl-10 pr-12 text-sm text-ink outline-none placeholder:text-muted focus:border-primary"
+          />
+          <kbd className="pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2 rounded border border-line-strong px-1.5 text-[10px] font-semibold leading-4 text-muted">
+            /
+          </kbd>
+        </label>
+        <label className="flex items-center gap-2 text-xs font-semibold text-muted">
+          Ordenar
+          <select
+            value={sort}
+            onChange={(e) => setSort(e.target.value as typeof sort)}
+            className="h-11 rounded-full border border-line bg-white px-3 text-sm font-medium text-ink outline-none focus:border-primary"
+          >
+            <option value="recent">Mais recentes</option>
+            <option value="high">Maior valor</option>
+            <option value="low">Menor valor</option>
+          </select>
+        </label>
+      </div>
+
       <dl className="grid grid-cols-3 gap-2 lg:gap-4">
         <DayTotal label="Entradas" value={entries} tone="ok" />
         <DayTotal label="Saídas" value={exits} tone="risk" />
-        <DayTotal label="Saldo do dia" value={entries - exits} tone="ink" />
+        <DayTotal
+          label={period === 1 ? "Saldo do dia" : `Saldo de ${period} dias`}
+          value={entries - exits}
+          tone="ink"
+        />
       </dl>
 
       {/* Grid de 2 colunas no desktop */}
@@ -811,9 +908,7 @@ export function CashScreen({
             <div className="flex items-end justify-between">
               <div>
                 <Eyebrow>Movimentações</Eyebrow>
-                <SectionTitle id="lancamentos-title">
-                  {isToday ? "Hoje" : formatDayLabel(date)}
-                </SectionTitle>
+                <SectionTitle id="lancamentos-title">{rangeLabel}</SectionTitle>
               </div>
               <span className="text-xs text-muted">
                 {filteredDay.length} {filteredDay.length === 1 ? "lançamento" : "lançamentos"}
@@ -847,11 +942,18 @@ export function CashScreen({
             </div>
             <ul className="mt-3 overflow-hidden rounded-[20px] border border-line bg-white px-4 shadow-card">
               {filteredDay.map((t) => (
-                <Transaction key={t.id} item={t} onDelete={onDeleteEntry} />
+                <Transaction
+                  key={t.id}
+                  item={t}
+                  onDelete={onDeleteEntry}
+                  showDate={period > 1}
+                />
               ))}
               {!filteredDay.length && (
                 <li className="py-6 text-center text-sm text-muted">
-                  Nenhum lançamento {txFilter !== "all" ? "neste filtro " : ""}neste dia.
+                  Nenhum lançamento{" "}
+                  {txFilter !== "all" || needle ? "com este filtro " : ""}
+                  {period === 1 ? "neste dia" : "neste período"}.
                 </li>
               )}
             </ul>
@@ -1028,12 +1130,21 @@ function DayTotal({
   );
 }
 
+/** Minúsculas e sem acentos, para a busca encontrar "cartao" em "Cartão". */
+const normalizeText = (text: string) =>
+  text
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase();
+
 function Transaction({
   item,
   onDelete,
+  showDate = false,
 }: {
   item: CashTransaction;
   onDelete?: (id: string) => void;
+  showDate?: boolean;
 }) {
   const income = item.amount > 0;
   const isManual = item.id.includes("-manual-");
@@ -1052,6 +1163,7 @@ function Transaction({
       <div className="min-w-0 flex-1">
         <p className="truncate text-sm font-semibold text-ink">{item.description}</p>
         <p className="truncate text-[11px] text-muted">
+          {showDate && <span className="font-semibold text-ink">{dateBR(item.date)} · </span>}
           {item.category} · {item.payment} · {item.origin}
         </p>
         {item.note && <p className="text-[11px] font-medium text-primary-strong">{item.note}</p>}
@@ -1099,9 +1211,16 @@ function NewEntry({
   const [future, setFuture] = useState(preset === "bill");
   const [dueDate, setDueDate] = useState(isoAddDays(START_DATE, 7));
   const [error, setError] = useState("");
+  const switchKindRef = useRef<(next: EntryKind) => void>(() => {});
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      // Alt+E / Alt+S alternam Entrada e Saída sem tirar as mãos do teclado.
+      if (e.altKey && !e.ctrlKey && !e.metaKey && (e.code === "KeyE" || e.code === "KeyS")) {
+        e.preventDefault();
+        switchKindRef.current(e.code === "KeyE" ? "in" : "out");
+        return;
+      }
       if (e.key !== "Escape") return;
       e.preventDefault();
       onClose();
@@ -1116,6 +1235,8 @@ function NewEntry({
     setPayment(next === "in" ? "Pix" : "Boleto");
     setFuture(false);
   };
+
+  switchKindRef.current = switchKind;
 
   const amount = parseBRL(value);
   const isFuture = kind === "out" && future;
@@ -1199,6 +1320,9 @@ function NewEntry({
               className={`h-11 rounded-full text-sm font-semibold ${kind === id ? "bg-white text-primary shadow-sm" : "text-muted"}`}
             >
               {label}
+              <kbd className="ml-2 hidden rounded border border-line-strong px-1.5 text-[10px] font-semibold leading-4 text-muted lg:inline">
+                Alt+{id === "in" ? "E" : "S"}
+              </kbd>
             </button>
           ))}
         </div>

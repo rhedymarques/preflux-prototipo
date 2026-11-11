@@ -324,3 +324,62 @@ test("Atalhos de teclado: teclas mapeiam para ações e respeitam modificadores 
 
   assert.ok(HOTKEY_HELP.length >= 10);
 });
+
+test("Curva do servidor: resposta da API vira a curva do negócio personalizado e respostas inválidas são ignoradas", async () => {
+  const { parseServerForecast } = await import("../src/lib/apiClient.ts");
+  const { isUsableForecast } = await import("../src/lib/customBusiness.ts");
+
+  const serverPoints = Array.from({ length: 60 }, (_, i) => ({
+    day: i + 1,
+    date: isoAddDays(START_DATE, i),
+    central: 5000 + i * 100,
+    lower: 4000 + i * 100,
+    upper: 6000 + i * 100,
+    isBusinessDay: true,
+    scheduledBills: [],
+  }));
+  const bundle = {
+    forecast: serverPoints,
+    model: { name: "RandomForestRegressor (teste)", mae: 500, baselineMae: 800, improvementPct: 37.5, historySource: "observed_statement" },
+    monteCarlo: { paths: 2000 },
+  };
+
+  const parsed = parseServerForecast(bundle);
+  assert.ok(parsed);
+  assert.equal(parsed.points.length, 60);
+  assert.deepEqual(Object.keys(parsed.points[0]).sort(), ["central", "date", "lower", "upper"]);
+  assert.equal(parsed.source.monteCarloPaths, 2000);
+  assert.ok(isUsableForecast(parsed.points));
+
+  const profile = {
+    name: "Padaria Teste",
+    segment: "Alimentação" as const,
+    tenure: "Mais de 2 anos" as const,
+    source: "manual" as const,
+    bills: [],
+    initialBalance: 5000,
+    monthlySales: 30000,
+  };
+  const withServer = buildCustomBusiness(profile, parsed);
+  assert.equal(withServer.business.forecast[10].central, 6000);
+  assert.equal(withServer.business.forecastSource?.modelName, "RandomForestRegressor (teste)");
+  assert.equal(withServer.business.status.level, "positive");
+
+  // Lançamentos locais continuam deslocando a curva vinda do servidor.
+  const entry: LedgerEntry = {
+    id: "custom-manual-1", businessId: "custom", kind: "out", amount: 1000, date: START_DATE,
+    description: "Teste", category: "Fornecedor", payment: "Pix", installments: 1, future: false,
+  };
+  const shifted = applyLedger(withServer.business, withServer.data, [entry], []);
+  assert.equal(shifted.business.forecast[10].central, 5000);
+  assert.ok(shifted.business.forecastSource);
+
+  // Curva curta, fora da data de referência ou malformada: volta para a série local.
+  assert.equal(isUsableForecast(parsed.points.slice(0, 30)), false);
+  assert.equal(isUsableForecast(parsed.points.map((p) => ({ ...p, date: isoAddDays(p.date, 5) }))), false);
+  const local = buildCustomBusiness(profile, { points: parsed.points.slice(0, 30), source: parsed.source });
+  assert.equal(local.business.forecastSource, undefined);
+  assert.equal(local.business.forecast.length, 60);
+  assert.equal(parseServerForecast({ forecast: [{ date: "x", central: "abc" }], model: {} }), null);
+  assert.equal(parseServerForecast(null), null);
+});

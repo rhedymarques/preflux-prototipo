@@ -3,7 +3,7 @@ Motor Preditivo Walk-Forward (RandomForest / Bagged Ensemble) + Simulação de M
 Alinhado ao pipeline analítico validado em `rhedymarques/antecipa-inovathon`:
 1. Constrói série histórica diária de fluxo operacional (observada via .OFX/.CSV ou prior setorial calibrado).
 2. Extrai 17 variáveis de calendário bancário FEBRABAN, defasagens (lags 1, 7, 14) e janelas móveis (7 e 28 dias).
-3. Executa validação Walk-Forward em holdout temporal comparando MAE do modelo contra Baseline Sazonal Naive (lag-7).
+3. Executa validação Walk-Forward em holdout temporal comparando MAE do modelo contra o baseline de média móvel simples de 28 dias.
 4. Simula 2.000 trajetórias estocásticas via bootstrap dos resíduos empíricos escalados pelo estágio de Cold-Start,
    extraindo percentis P2.5 (lower), P50 (central), P97.5 (upper) e probabilidade exata de saldo negativo.
 """
