@@ -21,6 +21,66 @@ from .calendar_br import is_business_day
 
 # Com menos dias de extrato real que isto, o modelo pesa proporcionalmente menos na curva central.
 FULL_ML_WEIGHT_OBSERVED_DAYS = 90
+# Janela e mínimo de dias de extrato para calibrar o nível do fluxo estrutural pelo observado.
+LEVEL_WINDOW_DAYS = 90
+LEVEL_MIN_OBSERVED_DAYS = 28
+LEVEL_FULL_WEIGHT_DAYS = 60
+
+
+def observed_level_shift(
+    company_state: Dict[str, Any],
+    start_dt: date,
+    prior: Dict[str, Any],
+    daily_sales_base: float,
+    daily_cost_base: float,
+) -> Dict[str, float]:
+    """
+    Com extrato real, o nível do fluxo diário vem do extrato, não das premissas do segmento.
+
+    Compara o movimento líquido médio observado (entradas − saídas, sem teto) com o que o fluxo
+    estrutural previa para os mesmos dias, e devolve a diferença por dia (`shift`) a somar ao fluxo
+    estrutural da previsão. O formato (dias da semana, liquidação de cartão em dia útil, início de
+    mês) continua o das premissas; só o nível é corrigido. Dias do período sem lançamento no extrato
+    contam como movimento zero. O peso cresce com os dias observados (cheio a partir de 60).
+    """
+    window_start = start_dt - timedelta(days=LEVEL_WINDOW_DAYS)
+    by_day: Dict[date, float] = {}
+    for row in company_state.get("dailyHistory") or []:
+        try:
+            d = date.fromisoformat(str(row.get("date"))[:10])
+        except ValueError:
+            continue
+        if window_start <= d < start_dt:
+            net = float(row.get("inflow") or 0.0) - float(row.get("outflow") or 0.0)
+            by_day[d] = by_day.get(d, 0.0) + net
+    empty = {"shift": 0.0, "observedNetPerDay": 0.0, "structuralNetPerDay": 0.0, "weight": 0.0, "days": 0}
+    if len(by_day) < LEVEL_MIN_OBSERVED_DAYS:
+        return empty
+    first = min(by_day)
+    span = (start_dt - first).days
+    observed_mean = sum(by_day.values()) / span
+
+    pending = 0.0
+    structural_total = 0.0
+    for k in range(span):
+        flow, pending = _simulate_expected_daily_operating_flow(
+            target_date=first + timedelta(days=k),
+            day_offset=k,
+            daily_sales_base=daily_sales_base,
+            daily_cost_base=daily_cost_base,
+            prior=prior,
+            pending_card=pending,
+        )
+        structural_total += flow
+    structural_mean = structural_total / span
+    weight = min(1.0, span / float(LEVEL_FULL_WEIGHT_DAYS))
+    return {
+        "shift": weight * (observed_mean - structural_mean),
+        "observedNetPerDay": observed_mean,
+        "structuralNetPerDay": structural_mean,
+        "weight": weight,
+        "days": span,
+    }
 
 try:
     from sklearn.ensemble import RandomForestRegressor as _SklearnRF  # type: ignore
@@ -353,6 +413,18 @@ def fit_and_simulate_forecast(
     # informação nova e a curva segue o fluxo estrutural (o mesmo que o frontend calcula sozinho).
     ml_weight = stage_weight * min(1.0, observed_days / float(FULL_ML_WEIGHT_OBSERVED_DAYS))
 
+    level = observed_level_shift(company_state, start_dt, prior, daily_sales_base, daily_cost_base)
+    # O histórico de treino corta saídas muito altas (robustez a outliers): o modelo aprende um
+    # gasto diário menor que o real. Corrige o nível da previsão do modelo pela diferença entre o
+    # observado (sem corte) e a série de treino nos mesmos dias.
+    ml_shift = 0.0
+    if level["days"] > 0:
+        span_start = start_dt - timedelta(days=int(level["days"]))
+        train_vals = [v for d, v in zip(hist_dates, hist_values) if d >= span_start]
+        if train_vals:
+            ml_shift = level["weight"] * (
+                level["observedNetPerDay"] - float(sum(train_vals)) / len(train_vals)
+            )
     rolling_buffer = hist_values.tolist()
     balance = initial_balance_effective
     pending_weekend_card = 0.0
@@ -381,13 +453,14 @@ def fit_and_simulate_forecast(
                 prior=prior,
                 pending_card=pending_weekend_card,
             )
+            structural_op_flow += level["shift"]
             feat = _extract_feature_vector(curr, rolling_buffer).reshape(1, -1)
-            ml_op_flow = float(model_full.predict(feat)[0])
-            # Em fins de semana/feriados bancários, respeita a retenção da liquidação de cartão
-            if not bday:
-                blended_op_flow = structural_op_flow
-            else:
-                blended_op_flow = ml_weight * ml_op_flow + (1.0 - ml_weight) * structural_op_flow
+            ml_op_flow = float(model_full.predict(feat)[0]) + ml_shift
+            # Mesma mistura todos os dias. Antes, fim de semana usava só o fluxo estrutural (que
+            # retém o cartão para o próximo dia útil) e dia útil usava sobretudo o modelo (que não
+            # sabe da retenção): a parte retida sumia da previsão. O modelo, treinado no extrato do
+            # banco, já aprende o efeito de fim de semana na liquidação.
+            blended_op_flow = ml_weight * ml_op_flow + (1.0 - ml_weight) * structural_op_flow
 
             rolling_buffer.append(blended_op_flow)
             outflow_bills = sum(item["amount"] for item in scheduled_by_date.get(iso, []))
@@ -479,6 +552,15 @@ def fit_and_simulate_forecast(
             "historySource": history_source,
             "observedDays": observed_days,
             "mlWeight": round(ml_weight, 3),
+            # Correção do nível do fluxo estrutural pelo extrato (R$ por dia) e seus componentes.
+            "levelCalibration": {
+                "shiftPerDay": round(level["shift"], 2),
+                "modelShiftPerDay": round(ml_shift, 2),
+                "observedNetPerDay": round(level["observedNetPerDay"], 2),
+                "structuralNetPerDay": round(level["structuralNetPerDay"], 2),
+                "weight": round(level["weight"], 3),
+                "days": int(level["days"]),
+            },
         },
         "monteCarlo": {
             "paths": n_paths,
