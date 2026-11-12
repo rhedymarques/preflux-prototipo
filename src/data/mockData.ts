@@ -81,6 +81,8 @@ export interface ForecastSource {
   observedDays: number;
   /** Peso do modelo na curva central, de 0 a 1; cresce com os dias de extrato real. */
   mlWeight: number;
+  /** Dias mais recentes do histórico usados para medir `mae` e `baselineMae`. */
+  holdoutDays: number;
 }
 
 export interface Business {

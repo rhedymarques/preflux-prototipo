@@ -332,7 +332,13 @@ export function buildExecutiveReportHtml({
     </div>
     <div class="meta">
       <div>Horizonte analisado: <strong>${horizon} dias</strong></div>
-      <div>Motor: Random Forest + Monte Carlo (2.000 trajetórias · IC 95%)</div>
+      <div>${
+        business.forecastSource
+          ? business.forecastSource.observedDays > 0
+            ? `Motor: premissas do negócio + modelo treinado em ${business.forecastSource.observedDays} dias de extrato (peso ${Math.round(business.forecastSource.mlWeight * 100)}%) · faixa de 95% por Monte Carlo`
+            : "Motor: premissas do negócio (sem extrato importado) · faixa de 95% por Monte Carlo"
+          : "Motor: premissas sintéticas do segmento · faixa de 95% (dados de demonstração)"
+      }</div>
     </div>
   </header>
 

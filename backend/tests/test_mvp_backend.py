@@ -9,8 +9,10 @@ Valida:
 
 from __future__ import annotations
 
+import json
 import os
 import tempfile
+import time
 import unittest
 from datetime import date, timedelta
 
@@ -915,6 +917,57 @@ class TestPrefluxMvpBackend(unittest.TestCase):
 
         # Isolamento: outra empresa não é afetada nem acessível.
         self.assertIsNone(merge_company_ledger(cid, "outro-usuario", [], [], [], [], db_path=self.tmp_db.name))
+
+
+    def test_login_code_protection_and_production_config(self) -> None:
+        """Limite de tentativas, intervalo entre pedidos e exigências para rodar em produção."""
+        from unittest import mock
+
+        from backend.db import OTP_MAX_ATTEMPTS, OtpCooldownError
+
+        code = create_otp_code("tentativas@preflux.com.br", db_path=self.tmp_db.name)
+        wrong = "000000" if code != "000000" else "111111"
+        # Pedir outro código logo em seguida é recusado (não zera o limite de tentativas).
+        with self.assertRaises(OtpCooldownError):
+            create_otp_code("tentativas@preflux.com.br", db_path=self.tmp_db.name)
+        for _ in range(OTP_MAX_ATTEMPTS - 1):
+            self.assertIsNone(verify_otp_and_create_session("tentativas@preflux.com.br", wrong, db_path=self.tmp_db.name))
+        # Ainda dentro do limite, o código certo funciona…
+        self.assertIsNotNone(verify_otp_and_create_session("tentativas@preflux.com.br", code, db_path=self.tmp_db.name))
+
+        # …mas na 5ª tentativa errada o código é descartado e nem o certo entra mais.
+        with mock.patch("backend.db.time.time", return_value=time.time() + 60):
+            code2 = create_otp_code("tentativas@preflux.com.br", db_path=self.tmp_db.name)
+            for _ in range(OTP_MAX_ATTEMPTS):
+                verify_otp_and_create_session("tentativas@preflux.com.br", wrong if code2 != wrong else "222222", db_path=self.tmp_db.name)
+            self.assertIsNone(verify_otp_and_create_session("tentativas@preflux.com.br", code2, db_path=self.tmp_db.name))
+
+        # Produção: não sobe com segredo de desenvolvimento, sem origens, sem canal do código ou sem cron.
+        from backend.app import allowed_origins, check_production_config, deliver_login_code
+
+        with mock.patch.dict(os.environ, {"PREFLUX_ENV": "production"}, clear=False):
+            for key in ("PREFLUX_AUTH_SECRET", "PREFLUX_CORS_ORIGINS", "WHATSAPP_API_URL", "PREFLUX_CRON_SECRET"):
+                os.environ.pop(key, None)
+            self.assertEqual(len(check_production_config()), 4)
+            os.environ.update({
+                "PREFLUX_AUTH_SECRET": "um-segredo-de-verdade",
+                "PREFLUX_CORS_ORIGINS": "https://app.preflux.com.br, https://preflux.com.br",
+                "WHATSAPP_API_URL": "https://whatsapp.example/api",
+                "PREFLUX_CRON_SECRET": "cron",
+            })
+            try:
+                self.assertEqual(check_production_config(), [])
+                self.assertEqual(allowed_origins(), ["https://app.preflux.com.br", "https://preflux.com.br"])
+                sent = []
+                deliver_login_code("+5516999990000", "123456", transport=lambda url, body, headers, timeout: sent.append(json.loads(body)))
+                self.assertEqual(sent[0]["to"], "+5516999990000")
+                self.assertIn("123456", sent[0]["message"])
+            finally:
+                for key in ("PREFLUX_AUTH_SECRET", "PREFLUX_CORS_ORIGINS", "WHATSAPP_API_URL", "PREFLUX_CRON_SECRET"):
+                    os.environ.pop(key, None)
+        # Desenvolvimento: só localhost e o arquivo aberto do disco (origem "null"), nunca "*".
+        self.assertNotIn("*", allowed_origins())
+        self.assertIn("null", allowed_origins())
 
 
 if __name__ == "__main__":
