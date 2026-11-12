@@ -13,7 +13,8 @@
     "typecheck": "tsc --noEmit",
     "test": "npx --yes esbuild tests/engine.test.ts --bundle --platform=node --format=esm --outfile=/tmp/engine.test.mjs && node --test /tmp/engine.test.mjs",
     "test:api": "python3 -m unittest discover -s backend/tests -p 'test_*.py' -v",
-    "format": "oxfmt"
+    "format": "oxfmt",
+    "backtest": "python3 -m backend.backtest"
   },
   "dependencies": {
     "lucide-react": "^1.70.0",
