@@ -413,6 +413,8 @@ export async function mergeServerLedger(
   const token = realSessionToken();
   if (!token) return null;
   try {
+    // Sem `forecast=include`: o app aplica o caixa mesclado sobre a curva-base que já tem, então
+    // recalcular a previsão a cada mescla seria trabalho jogado fora no servidor.
     const query = baseDate ? `?baseDate=${encodeURIComponent(baseDate)}` : "";
     const res = await fetchWithTimeout(
       `/api/ledger/merge${query}`,
@@ -432,13 +434,10 @@ export async function mergeServerLedger(
             dueDate: e.dueDate ?? null,
             installments: e.installments,
           })),
-          paid: paid.map((p) => ({
-            payableId: p.payableId,
-            paidDate: p.paidDate,
-            markedAt: p.markedAt ?? null,
-          })),
+          paid: paid.map((p) => ({ payableId: p.payableId, paidDate: p.paidDate })),
           deletedEntryIds: pending.deletedEntryIds,
-          unpaid: pending.unpaid,
+          unpaid: pending.unpaid.map((u) => ({ payableId: u.payableId })),
+          newlyPaid: pending.newlyPaid,
         }),
       },
       6000,

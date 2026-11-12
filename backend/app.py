@@ -185,12 +185,13 @@ class PaidRecordCreate(BaseModel):
 class PaidMergeItem(BaseModel):
     payableId: str
     paidDate: str
-    markedAt: Optional[int] = None  # instante (ms) em que a conta foi marcada como paga
+    # Aceito por compatibilidade e ignorado: a ordem entre aparelhos usa o carimbo do servidor.
+    markedAt: Optional[int] = None
 
 
 class UnpaidMergeItem(BaseModel):
     payableId: str
-    at: Optional[int] = None  # instante (ms) em que a baixa foi desfeita
+    at: Optional[int] = None  # aceito por compatibilidade e ignorado (ver PaidMergeItem)
 
 
 class LedgerMergeRequest(BaseModel):
@@ -200,6 +201,9 @@ class LedgerMergeRequest(BaseModel):
     paid: List[PaidMergeItem] = Field(default_factory=list, max_length=5000)
     deletedEntryIds: List[str] = Field(default_factory=list, max_length=5000)
     unpaid: List[UnpaidMergeItem] = Field(default_factory=list, max_length=5000)
+    # Contas marcadas como pagas neste aparelho desde a última mescla. Só elas podem reverter um
+    # "desfazer" feito em outro aparelho; as demais são reenvio do estado já conhecido.
+    newlyPaid: List[str] = Field(default_factory=list, max_length=5000)
 
 
 class LedgerSyncRequest(BaseModel):
@@ -672,11 +676,16 @@ def sync_ledger(
 def merge_ledger(
     body: LedgerMergeRequest,
     baseDate: Optional[str] = None,
+    forecast: Optional[str] = None,
     ctx: Dict[str, str] = Depends(require_auth),
 ) -> Dict[str, Any]:
     """
     Mescla o caixa manual de um dispositivo com o do servidor e devolve o resultado, que o app
     adota. Diferente de `PUT /api/ledger`, não apaga o que outro aparelho lançou.
+
+    A previsão só é recalculada com `?forecast=include`. O app aplica o caixa mesclado sobre a
+    curva-base que já tem, então recalcular em toda mescla seria trabalho jogado fora (a mescla
+    roda a cada alteração do caixa e a cada minuto, em todos os aparelhos abertos).
     """
     today_iso = current_reference_date().isoformat()
     entries: List[Dict[str, Any]] = []
@@ -700,13 +709,18 @@ def merge_ledger(
         [p.dict() for p in body.paid],
         list(body.deletedEntryIds),
         [u.dict() for u in body.unpaid],
+        newly_paid_ids=list(body.newlyPaid),
     )
     if not state:
         raise HTTPException(status_code=404, detail="Empresa não encontrada.")
     return {
         "ok": True,
         "company": state,
-        "mvpForecast": _forecast_with_rag(state, _parse_base_date(baseDate)),
+        "mvpForecast": (
+            _forecast_with_rag(state, _parse_base_date(baseDate))
+            if forecast == "include"
+            else None
+        ),
     }
 
 
