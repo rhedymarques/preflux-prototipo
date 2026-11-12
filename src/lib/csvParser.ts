@@ -6,6 +6,7 @@ import {
   type ImportedTransaction,
 } from "./customBusiness";
 import { parseBRL } from "./format";
+import { sanitizeLgpdDescription } from "./lgpd";
 
 export interface CsvParseResult {
   success: boolean;
@@ -206,7 +207,8 @@ export function parseCustomCSV(text: string, fileName = "planilha.csv"): CsvPars
     if (cells.length < 2) continue;
 
     const rawDate = cells[dateIdx] || "";
-    const rawDesc = cells[descIdx] || `Lançamento ${i}`;
+    // CPF/CNPJ de terceiros são mascarados antes de qualquer uso (as linhas ficam no navegador).
+    const rawDesc = sanitizeLgpdDescription(cells[descIdx] || `Lançamento ${i}`);
     const rawType = (cells[typeIdx] || "").toLowerCase();
     const rawAmount = cells[amountIdx] || "";
 

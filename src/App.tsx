@@ -50,6 +50,8 @@ import { PrefluxBrand, PrefluxIcon } from "./components/PrefluxBrand";
 import {
   SESSION_CHANGED_EVENT,
   checkApiHealth,
+  deleteServerAccount,
+  saveMvpSession,
   fetchServerForecast,
   mergeServerLedger,
   realSessionToken,
@@ -57,6 +59,7 @@ import {
   type ServerForecast,
 } from "./lib/apiClient";
 import { HOTKEY_HELP, isTypingTarget, resolveHotkey } from "./lib/hotkeys";
+import { wipeBrowserData } from "./lib/lgpd";
 import {
   EMPTY_PENDING,
   adoptMerged,
@@ -438,6 +441,26 @@ export default function App() {
     );
   };
 
+  /**
+   * "Apagar meus dados": apaga a conta no servidor (se houver login) e todos os dados da Preflux
+   * deste navegador, além de restaurar a demonstração. Se o servidor não responder, apaga o local
+   * mesmo assim e avisa que os dados do servidor continuam lá.
+   */
+  const wipeAllData = async () => {
+    const server = await deleteServerAccount();
+    wipeBrowserData();
+    saveMvpSession(null);
+    resetAllData();
+    showToast(
+      server === "failed" ? "Dados apagados só deste navegador" : "Seus dados foram apagados",
+      server === "deleted"
+        ? "Conta, negócio, contas, lançamentos e histórico foram removidos do servidor e deste navegador."
+        : server === "failed"
+          ? "O servidor não respondeu: o que foi sincronizado continua lá. Tente de novo com a API ativa."
+          : "Negócio, lançamentos, contas pagas e extratos importados foram removidos deste navegador.",
+    );
+  };
+
   const resetAllData = () => {
     setEntries([]);
     setPaid([]);
@@ -580,7 +603,7 @@ export default function App() {
             customProfile={customProfile}
             onBack={() => setProfileOpen(false)}
             onUpdateProfile={updateBusinessProfile}
-            onResetData={resetAllData}
+            onResetData={() => void wipeAllData()}
             onLogout={() => openDemoScreen("onboarding")}
           />
         ) : tab === "inicio" ? (

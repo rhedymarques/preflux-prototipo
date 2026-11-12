@@ -1,6 +1,6 @@
 # Handoff Técnico Completo — `preflux-prototipo`
 
-> **Última atualização:** Seção 3.13 — ferramenta de backtest com dados reais, segurança mínima do login e textos que não afirmam precisão não medida.
+> **Última atualização:** Seção 3.14 — nível do fluxo calibrado pelo extrato (e defeito da mistura com o modelo), relatório de premissas, login por e-mail e exclusão completa de dados.
 > **Instrução para o próximo agente:** Leia este documento junto com [`AGENTS.md`](AGENTS.md), [`README.md`](README.md) e [`GUIA_DO_GRUPO.md`](GUIA_DO_GRUPO.md) antes de modificar o código.
 
 ---
@@ -269,6 +269,23 @@ Motivada por uma revisão crítica do projeto para o demo day: a precisão da pr
    - Rodapé do relatório PDF: descreve o motor de fato usado (demonstração sintética, premissas do negócio, ou modelo com N dias de extrato) em vez de "Random Forest" para tudo.
    - `GUIA_DO_GRUPO.md`: o roteiro do pitch orienta a não apresentar o "−56,1%" como precisão e ganhou a seção "Medindo o acerto com extratos reais".
 
+### 3.14. Nível do Fluxo pelo Extrato, Relatório de Premissas, Login por E-mail e Exclusão Completa de Dados
+Trabalho feito sem o dono do produto presente; nada foi mesclado na `main`.
+
+1. **Motor: nível do fluxo calibrado pelo extrato e mistura consistente (`forecasting.py`)**:
+   - O backtest mostrou que, mesmo com 200 dias de extrato, a parte estrutural da previsão seguia a sobra típica do segmento. Com 28+ dias de extrato, `observed_level_shift` passa a corrigir o nível do fluxo estrutural pelo movimento líquido médio observado (o formato continua o das premissas); peso cheio com 60 dias. O componente do modelo recebe a mesma correção de nível, porque o histórico de treino corta saídas altas e o fazia aprender um gasto menor que o real.
+   - **Defeito antigo corrigido**: fim de semana usava só o fluxo estrutural (que retém o cartão para o dia útil) e dia útil usava sobretudo o modelo (que não sabe da retenção) — a parte retida sumia. Num histórico estável de +R$ 500/dia a curva subia R$ 354/dia; agora sobe ~R$ 494/dia. Teste `test_observed_statement_sets_flow_level`.
+   - `model.levelCalibration` na resposta traz a correção por dia e seus componentes.
+   - Sem extrato (ou com menos de 28 dias) nada muda: a paridade com o app continua exata.
+   - **Avaliação em 8 cenários gerados** (`scripts/avaliar_cenarios.py`, dados GERADOS): erro relativo à média de 28 dias 3,57 → 1,01 (1,00 = empate); a Preflux passa a vencer em 17 de 24 combinações de cenário × horizonte (antes 11). Uma tentativa intermediária (corrigir só o modelo, antes de corrigir a mistura) piorou o resultado e foi desfeita. Os ajustes pararam aqui para não afinar o motor ao próprio gerador.
+   - No arquivo de exemplo de 200 dias, a Preflux ganha em 7 e 15 dias e ainda **perde em 30 dias** (R$ 3.334 contra R$ 2.142).
+2. **Relatório de premissas no backtest (`observed_priors`, `format_priors`)**: para o extrato analisado, mostra sobra, dispersão diária, início de mês, entradas via maquininha (no `.ofx`) e peso de cada dia da semana, lado a lado com `shared/segment_priors.json`. Margem bruta não é mensurável num extrato. Teste `test_backtest_observed_priors_report`.
+3. **Código de login por e-mail (`deliver_login_code`)**: contato com "@" recebe por SMTP (`PREFLUX_SMTP_HOST`, `PREFLUX_SMTP_PORT` = 587, `PREFLUX_SMTP_USER`, `PREFLUX_SMTP_PASSWORD`, `PREFLUX_SMTP_FROM`, `PREFLUX_SMTP_STARTTLS`); os demais, por WhatsApp. Em produção basta um dos dois canais; canal ausente para o tipo de contato vira 422.
+4. **Dados pessoais (`src/lib/lgpd.ts`, `DELETE /api/account`)**:
+   - "Apagar meus dados" (Perfil) agora apaga a conta no servidor (usuário e, em cascata, empresas, contas, lançamentos, baixas, histórico importado, decisões, alertas, sessões e códigos pendentes) e todas as chaves `preflux-*` do navegador (exceto a preferência de modo de exibição). Antes só limpava o estado da tela; sessão, decisões e tudo o que foi sincronizado ficavam. Se o servidor não responder, apaga o local e avisa que o servidor ainda tem os dados.
+   - Planilhas `.csv` passam a mascarar CPF e CNPJ de terceiros nas linhas e nas contas, como o `.ofx` já fazia (`sanitizeLgpdDescription` movida para `src/lib/lgpd.ts`).
+   - Testes: `test_delete_account_removes_everything` e "LGPD: planilha importada mascara CPF/CNPJ". Em navegador: após apagar, o token antigo recebe 401 e não sobra sessão nem perfil no navegador.
+
 ---
 
 ## 4. Como Visualizar e Verificar o Projeto
@@ -283,8 +300,8 @@ Todos os comandos abaixo devem passar com código de saída `0`:
 
 ```bash
 pnpm typecheck      # Verifica tipos TypeScript (tsc --noEmit)
-pnpm test           # Executa os 27 testes automatizados do frontend/motor/PDF/atalhos/paridade com o servidor/calendário/importação/mescla (tests/engine.test.ts)
-pnpm test:api       # Executa os 20 testes automatizados do backend FastAPI (backend/tests/test_mvp_backend.py)
+pnpm test           # Executa os 28 testes automatizados do frontend/motor/PDF/atalhos/paridade com o servidor/calendário/importação/mescla/LGPD (tests/engine.test.ts)
+pnpm test:api       # Executa os 23 testes automatizados do backend FastAPI (backend/tests/test_mvp_backend.py)
 pnpm build          # Compila o bundle de produção em dist/ via Vite 8 (base: './')
 pnpm backtest --file extrato.ofx --segment "Bar e restaurante"   # Mede o acerto com dados reais (seção 3.13)
 pnpm build:single   # Executa vite build + scripts/build-single.mjs gerando preflux_app.html
@@ -294,13 +311,12 @@ pnpm build:single   # Executa vite build + scripts/build-single.mjs gerando pref
 
 ## 5. O Que Continua Pendente / Próximos Passos (Fase 5 — Operação Externa e Piloto)
 
-0. **Pendências em aberto (o que a seção 3.13 não resolveu)**:
-   - **Medir o acerto com dados reais** é a pendência principal. A ferramenta existe (`pnpm backtest`, seção 3.13); falta rodá-la com extratos reais anonimizados de vários negócios (piloto) e publicar o resultado, bom ou ruim. Num arquivo gerado de 200 dias, a Preflux ganhou da média de 28 dias em 7 e 15 dias mas **perdeu em 30 dias** — se isso se repetir com dados reais, o horizonte de 30–60 dias precisa ser revisto antes de ser vendido como diferencial.
-   - **Premissas por segmento** (`shared/segment_priors.json`) continuam sintéticas; a margem e as despesas fixas informadas pelo lojista reduzem a dependência delas.
-   - **Login em produção** só envia o código por WhatsApp (`WHATSAPP_API_URL`); contato por e-mail não tem canal de envio.
-   - **Dados financeiros no navegador** (`localStorage`): perfil, lançamentos e linhas do extrato importado ficam no dispositivo sem criptografia. Aceitável para o protótipo; para uso com clientes reais, avaliar com a política de LGPD do projeto.
-   - **Aba Vendas**: formas de pagamento e produtos seguem estimados; extrato bancário não alimenta a aba (são recebimentos, não vendas).
-   - **Mescla do caixa**: desempate entre "pagar" e "desfazer" depende do relógio de cada aparelho; cada mescla recalcula a previsão completa no servidor (~0,4 s).
+0. **Pendências em aberto (o que a seção 3.14 não resolveu)**:
+   - **Medir o acerto com dados reais** continua sendo a pendência principal: rodar `pnpm backtest` com extratos reais anonimizados de vários negócios do piloto e publicar o resultado. Nos cenários gerados, a Preflux tende a ganhar da média de 28 dias em 7 e 15 dias e a perder em 30 (ver 3.14); se isso se confirmar com dados reais, o horizonte de 30–60 dias não deve ser vendido como diferencial.
+   - **Recalibrar `shared/segment_priors.json`** com o relatório de premissas do backtest (seção 3.14), juntando vários negócios do mesmo segmento. Um negócio só não recalibra um segmento.
+   - **Dados no navegador sem criptografia** (`localStorage`). Agora há exclusão completa e mascaramento de CPF/CNPJ nas linhas importadas; criptografia local não foi feita (sem uma senha do usuário, a chave ficaria no mesmo navegador e protegeria pouco).
+   - **Aba Vendas**: formas de pagamento e produtos seguem estimados; extrato bancário não alimenta a aba.
+   - **Mescla do caixa**: desempate entre "pagar" e "desfazer" depende do relógio de cada aparelho; cada mescla recalcula a previsão completa no servidor.
    - Os 4 negócios de demonstração continuam 100% sintéticos locais, em 15/09/2026, e não passam pelo backend.
 
 1. **Configuração de Chaves Reais de Produção (Infraestrutura Externa)**:

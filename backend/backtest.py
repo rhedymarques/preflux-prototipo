@@ -31,7 +31,7 @@ import json
 import sys
 from dataclasses import dataclass
 from datetime import date, timedelta
-from typing import Any, Callable, Dict, List, Optional, Sequence
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from .engine import SEGMENT_PRIORS, generate_mvp_forecast
 
@@ -73,6 +73,44 @@ def daily_flows_from_rows(rows: Sequence[Dict[str, Any]]) -> List[DayFlow]:
         out.append(by_day.get(d, DayFlow(d, 0.0, 0.0)))
         d += timedelta(days=1)
     return out
+
+
+WEEKDAY_NAMES = ("dom", "seg", "ter", "qua", "qui", "sex", "sáb")
+
+
+def observed_priors(flows: Sequence[DayFlow], acquirer_share: Optional[float] = None) -> Dict[str, Any]:
+    """
+    Premissas medidas no extrato, no mesmo formato de `shared/segment_priors.json`, para revisar as
+    premissas sintéticas com dados reais. A margem bruta não é mensurável num extrato (ele não
+    separa custo de mercadoria de despesa fixa); a "sobra" é (entradas − saídas) ÷ entradas.
+    `weekday` usa as entradas do banco, que já incluem o atraso de liquidação do cartão.
+    """
+    if not flows:
+        return {}
+    inflow_total = sum(f.inflow for f in flows)
+    outflow_total = sum(f.outflow for f in flows)
+    by_wd: Dict[int, List[float]] = {k: [] for k in range(7)}
+    early: List[float] = []
+    late: List[float] = []
+    for f in flows:
+        by_wd[(f.day.weekday() + 1) % 7].append(f.inflow)  # domingo = 0, como no arquivo de premissas
+        (early if f.day.day <= 12 else late).append(f.inflow)
+    wd_means = [sum(v) / len(v) if v else 0.0 for _, v in sorted(by_wd.items())]
+    overall = sum(wd_means) / 7 if any(wd_means) else 0.0
+    nets = [f.net for f in flows]
+    mean_net = sum(nets) / len(nets)
+    std_net = (sum((x - mean_net) ** 2 for x in nets) / len(nets)) ** 0.5
+    monthly_inflow = inflow_total * 30.4 / len(flows)
+    return {
+        "typicalNetMargin": round((inflow_total - outflow_total) / inflow_total, 4) if inflow_total else None,
+        "weekday": [round(m / overall, 2) for m in wd_means] if overall else None,
+        "monthStartDip": (
+            round((sum(early) / len(early)) / (sum(late) / len(late)), 2) if early and late and sum(late) else None
+        ),
+        "sigmaRatio": round(std_net / monthly_inflow, 4) if monthly_inflow else None,
+        "cardShare": round(acquirer_share, 2) if acquirer_share is not None else None,
+        "monthlyInflow": round(monthly_inflow, 2),
+    }
 
 
 ForecastFn = Callable[[Dict[str, Any], date], List[float]]
@@ -168,6 +206,27 @@ def run_backtest(
     }
 
 
+def format_priors(observed: Dict[str, Any], segment: str) -> str:
+    """Tabela "observado no extrato × premissa do segmento"."""
+    prior = SEGMENT_PRIORS[segment]
+    pct = lambda v: "—" if v is None else f"{v * 100:.1f}%"  # noqa: E731
+    lines = [
+        "",
+        f"Premissas: observado neste extrato × segmento '{segment}' (shared/segment_priors.json)",
+        f"  sobra (entradas − saídas ÷ entradas): {pct(observed.get('typicalNetMargin'))} × {pct(prior['typical_net_margin'])}",
+        f"  dispersão diária ÷ faturamento mensal: {pct(observed.get('sigmaRatio'))} × {pct(prior['sigma_ratio'])}",
+        f"  início do mês (dias 1–12 ÷ resto):     {observed.get('monthStartDip') or '—'} × {prior['month_start_dip']}",
+        f"  entradas via maquininha/app:            {pct(observed.get('cardShare'))} × {pct(prior['card_share'])} (cartão no segmento)",
+    ]
+    if observed.get("weekday"):
+        obs = " ".join(f"{n} {w:.2f}" for n, w in zip(WEEKDAY_NAMES, observed["weekday"]))
+        seg = " ".join(f"{n} {w:.2f}" for n, w in zip(WEEKDAY_NAMES, prior["weekday"]))
+        lines += [f"  peso por dia (observado): {obs}", f"  peso por dia (segmento):  {seg}"]
+    lines.append("  Margem bruta não é mensurável no extrato. Um negócio só não recalibra um segmento:")
+    lines.append("  junte vários do mesmo ramo antes de mudar o arquivo de premissas.")
+    return "\n".join(lines)
+
+
 def format_report(result: Dict[str, Any]) -> str:
     brl = lambda v: f"R$ {v:,.0f}".replace(",", ".")  # noqa: E731
     pct = lambda v: "—" if v is None else f"{v * 100:.0f}%"  # noqa: E731
@@ -193,10 +252,13 @@ def format_report(result: Dict[str, Any]) -> str:
     else:
         lines.append("A Preflux errou menos que a média de 28 dias em todos os horizontes, nestes dados.")
     lines.append("Formato: MAE (WAPE). Um único arquivo não generaliza: repita com vários negócios.")
+    if result.get("observedPriors"):
+        lines.append(format_priors(result["observedPriors"], result["segment"]))
     return "\n".join(lines)
 
 
-def load_file(path: str) -> List[DayFlow]:
+def load_file(path: str) -> Tuple[List[DayFlow], Optional[float]]:
+    """Série diária do arquivo e a fração das entradas que veio de maquininha/app (se medida)."""
     from .parsers import parse_csv_backend, parse_ofx
 
     with open(path, encoding="utf-8", errors="replace") as fh:
@@ -204,7 +266,10 @@ def load_file(path: str) -> List[DayFlow]:
     parsed = parse_ofx(content, path) if path.lower().endswith(".ofx") else parse_csv_backend(content, path)
     if not parsed.get("success"):
         raise ValueError(parsed.get("error") or "Arquivo não reconhecido.")
-    return daily_flows_from_rows(parsed.get("dailyHistory") or [])
+    total_in = float(parsed.get("totalInflow") or 0.0)
+    acquirer = parsed.get("acquirerSettlementTotal")
+    share = (float(acquirer) / total_in) if (acquirer is not None and total_in > 0) else None
+    return daily_flows_from_rows(parsed.get("dailyHistory") or []), share
 
 
 def main(argv: Optional[List[str]] = None) -> int:
@@ -216,8 +281,9 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--json", help="Também grava o resultado completo neste arquivo JSON.")
     args = parser.parse_args(argv)
     try:
-        flows = load_file(args.file)
+        flows, acquirer_share = load_file(args.file)
         result = run_backtest(flows, args.segment, min_history=args.min_history, step=args.step)
+        result["observedPriors"] = observed_priors(flows, acquirer_share)
     except (OSError, ValueError) as exc:
         print(f"Erro: {exc}", file=sys.stderr)
         return 1

@@ -6,6 +6,7 @@ import {
   type ImportedTransaction,
 } from "./customBusiness";
 import { parseNumericValue } from "./csvParser";
+import { sanitizeLgpdDescription } from "./lgpd";
 
 export interface OfxParseResult {
   success: boolean;
@@ -63,14 +64,8 @@ const ACQUIRER_KEYWORDS = [
 /**
  * Higieniza descrições bancárias mascarando CPFs e CNPJs de terceiros (Conformidade LGPD Zero-PII).
  */
-export function sanitizeLgpdDescription(raw: string): string {
-  if (!raw) return "Lançamento";
-  return raw
-    .trim()
-    .replace(/\b\d{3}\.?\d{3}\.?\d{3}-?\d{2}\b/g, "[DOC-OCULTO]")
-    .replace(/\b\d{2}\.?\d{3}\.?\d{3}\/?\d{4}-?\d{2}\b/g, "[CNPJ-OCULTO]")
-    .slice(0, 80);
-}
+// Reexportado daqui por compatibilidade; a implementação fica em ./lgpd (também usada no CSV).
+export { sanitizeLgpdDescription };
 
 /**
  * Identifica se uma entrada de extrato bancário é uma liquidação de maquininha/delivery

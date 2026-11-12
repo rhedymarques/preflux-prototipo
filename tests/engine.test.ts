@@ -946,3 +946,19 @@ test("Aba Vendas com planilha importada: vendas por dia reais, só linhas de ven
   assert.deepEqual(data.importedSales, { from: "2026-11-02", days: 10 });
   assert.equal(data.dailySales.length, 10);
 });
+
+test("LGPD: planilha importada mascara CPF/CNPJ de terceiros nas linhas e nas contas", async () => {
+  const { parseCustomCSV } = await import("../src/lib/csvParser.ts");
+  const csv = parseCustomCSV(
+    "data;descricao;tipo;valor\n" +
+      "03/11/2026;PIX RECEBIDO DE JOAO CPF 123.456.789-00;entrada;150,00\n" +
+      "04/11/2026;Venda balcão;entrada;200,00\n" +
+      "05/11/2026;Boleto FORNECEDOR LTDA 12.345.678/0001-90;saida;900,00\n",
+    "caixa.csv",
+  );
+  assert.ok(csv.success);
+  const texts = [...csv.transactions.map((t) => t.description), ...csv.bills.map((b) => b.label)].join(" | ");
+  assert.doesNotMatch(texts, /123\.456\.789-00|12\.345\.678\/0001-90/);
+  assert.match(texts, /\[DOC-OCULTO\]/);
+  assert.match(texts, /\[CNPJ-OCULTO\]/);
+});
