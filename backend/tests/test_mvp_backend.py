@@ -970,5 +970,50 @@ class TestPrefluxMvpBackend(unittest.TestCase):
         self.assertIn("null", allowed_origins())
 
 
+    def test_backtest_metrics_and_no_future_leakage(self) -> None:
+        """Backtest: métricas conferíveis à mão e a previsão só vê o passado de cada data de corte."""
+        from backend.backtest import DayFlow, daily_flows_from_rows, run_backtest
+
+        # Dias sem movimento no arquivo entram com zero; contas fixas somam na saída total.
+        flows = daily_flows_from_rows([
+            {"date": "2026-01-01", "inflow": 100.0, "outflow": 20.0, "billOutflow": 30.0},
+            {"date": "2026-01-03", "inflow": 50.0, "outflow": 0.0},
+        ])
+        self.assertEqual([(f.day.isoformat(), f.net) for f in flows], [("2026-01-01", 50.0), ("2026-01-02", 0.0), ("2026-01-03", 50.0)])
+
+        # Movimento líquido constante de R$ 100/dia: a média de 28 dias acerta em cheio e
+        # "saldo não muda" erra 100 × h. A previsão de teste devolve sempre +R$ 90/dia.
+        start = date(2026, 1, 1)
+        series = [DayFlow(start + timedelta(days=k), 1100.0, 1000.0) for k in range(130)]
+        seen_last_day = []
+
+        def fake_forecast(state, cut):
+            days = [r["date"] for r in state["dailyHistory"]]
+            seen_last_day.append((max(days), cut.isoformat()))
+            return [90.0 * k for k in range(60)]
+
+        res = run_backtest(series, "Alimentação", min_history=60, step=7, forecast_fn=fake_forecast)
+        self.assertEqual(res["cuts"], len(range(60, 130 - 30, 7)))
+        for h in (7, 15, 30):
+            s = res["summary"][str(h)]
+            self.assertEqual(s["media28"]["mae"], 0.0)
+            self.assertEqual(s["semMudanca"]["mae"], 100.0 * h)
+            self.assertEqual(s["preflux"]["mae"], 10.0 * h)
+            self.assertAlmostEqual(s["preflux"]["wape"], 0.1, places=4)
+            self.assertEqual(s["prefluxBeatsMedia28"], 0)
+        # Nenhuma previsão viu o próprio dia de corte nem depois.
+        self.assertTrue(all(last < cut for last, cut in seen_last_day))
+
+        with self.assertRaises(ValueError):
+            run_backtest(series[:80], "Alimentação", forecast_fn=fake_forecast)
+        with self.assertRaises(ValueError):
+            run_backtest(series, "Segmento inexistente", forecast_fn=fake_forecast)
+
+        # Com o motor de verdade (poucas datas de corte, para o teste ser rápido).
+        real = run_backtest(series, "Alimentação", min_history=90, step=30)
+        self.assertGreaterEqual(real["cuts"], 1)
+        self.assertIn("preflux", real["summary"]["30"])
+
+
 if __name__ == "__main__":
     unittest.main()

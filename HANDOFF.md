@@ -1,6 +1,6 @@
 # Handoff Técnico Completo — `preflux-prototipo`
 
-> **Última atualização:** Seção 3.12 — margem informada pelo lojista, mescla do caixa entre dispositivos, reclassificação do histórico importado e vendas reais na aba Vendas.
+> **Última atualização:** Seção 3.13 — ferramenta de backtest com dados reais, segurança mínima do login e textos que não afirmam precisão não medida.
 > **Instrução para o próximo agente:** Leia este documento junto com [`AGENTS.md`](AGENTS.md), [`README.md`](README.md) e [`GUIA_DO_GRUPO.md`](GUIA_DO_GRUPO.md) antes de modificar o código.
 
 ---
@@ -249,6 +249,26 @@ Fecha as pendências da seção 3.11. Verificado com testes nos dois lados e em 
    - Com planilha importada contendo linhas de venda (categoria ou descrição com "vend") em ao menos 3 dias dos últimos 30, "vendas por dia" e os KPIs passam a usar esses dados, com aviso. Entradas de extrato bancário ficam de fora (são recebimentos).
    - KPIs só comparam com o período anterior quando ele está completo nos dados reais; caso contrário mostram "sem período anterior" (antes, a simulação inventava uma referência de −6%).
 
+### 3.13. Backtest com Dados Reais, Segurança Mínima do Login e Textos Honestos sobre Precisão
+Motivada por uma revisão crítica do projeto para o demo day: a precisão da previsão nunca tinha sido medida em dados reais, e o app apresentava números medidos em séries sintéticas como se fossem precisão.
+
+1. **Backtest (`backend/backtest.py`, `pnpm backtest`)**:
+   - `python3 -m backend.backtest --file extrato.ofx --segment "Bar e restaurante" [--json saida.json] [--min-history 60] [--step 7]` (aceita `.ofx` e `.csv`, os mesmos parsers do servidor).
+   - Rolling origin: a cada `step` dias, a previsão é refeita só com o histórico anterior à data de corte e comparada com a variação real do saldo em 7, 15 e 30 dias. Comparação com "média de 28 dias" e "saldo não muda". Métricas: MAE, WAPE e em quantas datas a Preflux errou menos que a média de 28 dias. O relatório avisa explicitamente os horizontes em que a Preflux não ganhou.
+   - Sem vazamento do futuro: as contas detectadas no arquivo inteiro não são usadas (as saídas entram como despesa do dia, modo "somente vendas"). Isso é um piso para a Preflux, não um teto.
+   - Teste `test_backtest_metrics_and_no_future_leakage`: métricas conferíveis à mão numa série constante e verificação de que nenhuma previsão viu o próprio dia de corte.
+   - Num arquivo de transações **gerado** (200 dias, sazonalidade semanal, aluguel e fornecedor mensais): Preflux R$ 3.094 / 3.780 / 3.567 de erro em 7/15/30 dias contra R$ 4.435 / 5.908 / 2.142 da média de 28 dias. Não é resultado de negócio real; serve para mostrar o formato e que a ferramenta reporta derrotas.
+2. **Segurança mínima (`db.py`, `app.py`, `apiClient.ts`)**:
+   - Código de login: no máximo 5 tentativas por código (na 5ª errada ele é descartado), 30 s entre pedidos para o mesmo contato (HTTP 429), comparação em tempo constante. Coluna `issued_at`/`attempts` com migração automática.
+   - `PREFLUX_ENV=production`: o servidor não sobe sem `PREFLUX_AUTH_SECRET` próprio, `PREFLUX_CORS_ORIGINS`, `WHATSAPP_API_URL` e `PREFLUX_CRON_SECRET`; o código vai por WhatsApp (`deliver_login_code`) e nunca aparece na resposta nem no console.
+   - CORS: no desenvolvimento, só localhost (5173/4173) e o arquivo aberto do disco (origem `null`); nunca `*`. Sem cookies (`allow_credentials=False`): o app usa `Authorization: Bearer`.
+   - O app só gera código local quando o servidor está inacessível; recusas do servidor (429, 502) aparecem para o usuário. Antes, qualquer erro caía no modo local e parecia login feito.
+3. **Textos que não afirmam precisão não medida**:
+   - Acordeão "Como calculamos esta demonstração": o item 1 deixa de citar o "−56,1% de erro" como resultado e explica que os testes foram em séries sintéticas e que a medição em negócios reais é a próxima etapa.
+   - Nota do modelo na Previsão: o erro do teste só aparece quando os dias de teste são todos do extrato real, com a ressalva de que mede o acerto dia a dia, não o saldo em 30/60 dias.
+   - Rodapé do relatório PDF: descreve o motor de fato usado (demonstração sintética, premissas do negócio, ou modelo com N dias de extrato) em vez de "Random Forest" para tudo.
+   - `GUIA_DO_GRUPO.md`: o roteiro do pitch orienta a não apresentar o "−56,1%" como precisão e ganhou a seção "Medindo o acerto com extratos reais".
+
 ---
 
 ## 4. Como Visualizar e Verificar o Projeto
@@ -264,8 +284,9 @@ Todos os comandos abaixo devem passar com código de saída `0`:
 ```bash
 pnpm typecheck      # Verifica tipos TypeScript (tsc --noEmit)
 pnpm test           # Executa os 27 testes automatizados do frontend/motor/PDF/atalhos/paridade com o servidor/calendário/importação/mescla (tests/engine.test.ts)
-pnpm test:api       # Executa os 18 testes automatizados do backend FastAPI (backend/tests/test_mvp_backend.py)
+pnpm test:api       # Executa os 20 testes automatizados do backend FastAPI (backend/tests/test_mvp_backend.py)
 pnpm build          # Compila o bundle de produção em dist/ via Vite 8 (base: './')
+pnpm backtest --file extrato.ofx --segment "Bar e restaurante"   # Mede o acerto com dados reais (seção 3.13)
 pnpm build:single   # Executa vite build + scripts/build-single.mjs gerando preflux_app.html
 ```
 
@@ -273,11 +294,13 @@ pnpm build:single   # Executa vite build + scripts/build-single.mjs gerando pref
 
 ## 5. O Que Continua Pendente / Próximos Passos (Fase 5 — Operação Externa e Piloto)
 
-0. **Pendências de produto em aberto (o que a seção 3.12 não resolveu)**:
-   - **Premissas por segmento** (`shared/segment_priors.json`) continuam sintéticas. Desde a seção 3.12 o lojista pode informar a própria margem bruta e declarar que as contas cadastradas são todas as despesas fixas, o que reduz a dependência delas; a sobra típica, a sazonalidade e a dispersão ainda precisam de revisão ou calibração com dados do piloto.
-   - **Aba Vendas**: com planilha importada, "vendas por dia" são reais; formas de pagamento, produtos e a estimativa "vender hoje não é receber hoje" seguem como estimativas do segmento. Extrato bancário (.OFX) não alimenta a aba, porque as entradas do banco são recebimentos, não vendas do dia.
-   - **Mescla do caixa**: os conflitos de baixa dependem do relógio de cada aparelho (`markedAt`); relógios muito errados podem fazer uma ação antiga vencer uma nova. Cada mescla recalcula a previsão completa no servidor (~0,4 s de CPU), o que pede atenção se houver muitos aparelhos ativos.
-   - **Rota de importação do servidor** (`POST /api/import/ofx|csv`): grava o histórico já classificado pelas contas da importação e não reclassifica se as contas mudarem depois. O app não usa essa rota (ele importa localmente e envia os totais já reclassificados).
+0. **Pendências em aberto (o que a seção 3.13 não resolveu)**:
+   - **Medir o acerto com dados reais** é a pendência principal. A ferramenta existe (`pnpm backtest`, seção 3.13); falta rodá-la com extratos reais anonimizados de vários negócios (piloto) e publicar o resultado, bom ou ruim. Num arquivo gerado de 200 dias, a Preflux ganhou da média de 28 dias em 7 e 15 dias mas **perdeu em 30 dias** — se isso se repetir com dados reais, o horizonte de 30–60 dias precisa ser revisto antes de ser vendido como diferencial.
+   - **Premissas por segmento** (`shared/segment_priors.json`) continuam sintéticas; a margem e as despesas fixas informadas pelo lojista reduzem a dependência delas.
+   - **Login em produção** só envia o código por WhatsApp (`WHATSAPP_API_URL`); contato por e-mail não tem canal de envio.
+   - **Dados financeiros no navegador** (`localStorage`): perfil, lançamentos e linhas do extrato importado ficam no dispositivo sem criptografia. Aceitável para o protótipo; para uso com clientes reais, avaliar com a política de LGPD do projeto.
+   - **Aba Vendas**: formas de pagamento e produtos seguem estimados; extrato bancário não alimenta a aba (são recebimentos, não vendas).
+   - **Mescla do caixa**: desempate entre "pagar" e "desfazer" depende do relógio de cada aparelho; cada mescla recalcula a previsão completa no servidor (~0,4 s).
    - Os 4 negócios de demonstração continuam 100% sintéticos locais, em 15/09/2026, e não passam pelo backend.
 
 1. **Configuração de Chaves Reais de Produção (Infraestrutura Externa)**:
