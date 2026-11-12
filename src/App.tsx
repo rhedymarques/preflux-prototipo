@@ -368,13 +368,20 @@ export default function App() {
     nextPaid: PaidRecord[],
     extra = "",
   ) => {
-    const before = summarize(business.forecast).min.central;
+    const before = summarize(business.forecast);
     const next = applyLedger(base.business, base.data, nextEntries, nextPaid);
-    const after = summarize(next.business.forecast).min.central;
-    const detail =
-      Math.round(before) === Math.round(after)
+    const after = summarize(next.business.forecast);
+    const same = (x: number, y: number) => Math.round(x) === Math.round(y);
+    // Mostra o que de fato mudou, na ordem do que mais importa: o dia mais apertado, o saldo de
+    // hoje e, por fim, o saldo no fim do horizonte. Antes, um lançamento que só entra depois do
+    // dia mais apertado (ex.: crédito em D+30) gerava "Saldo hoje: R$ X → R$ X", sem informação.
+    const detail = !same(before.min.central, after.min.central)
+      ? `Menor saldo previsto: ${formatBRL(before.min.central)} → ${formatBRL(after.min.central)}`
+      : !same(data.currentBalance, next.data.currentBalance)
         ? `Saldo hoje: ${formatBRL(data.currentBalance)} → ${formatBRL(next.data.currentBalance)}`
-        : `Menor saldo previsto: ${formatBRL(before)} → ${formatBRL(after)}`;
+        : !same(before.end.central, after.end.central)
+          ? `Saldo no fim de ${business.forecast.length} dias: ${formatBRL(before.end.central)} → ${formatBRL(after.end.central)}`
+          : "Fora do horizonte de 60 dias: a previsão não muda.";
     showToast(title, extra ? `${extra} · ${detail}` : detail);
   };
 

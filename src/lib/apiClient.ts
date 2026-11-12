@@ -359,6 +359,13 @@ export function realSessionToken(): string | null {
   return session && !session.token.startsWith("local_token_") ? session.token : null;
 }
 
+/** Data real no formato AAAA-MM-DD (rejeita "abc", "2026-13-40" etc.). */
+export function isISODate(value: unknown): value is string {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const d = new Date(`${value}T12:00:00Z`);
+  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === value;
+}
+
 /** Converte o caixa manual guardado no servidor para o formato do app. */
 export function parseServerLedger(
   company: unknown,
@@ -370,7 +377,10 @@ export function parseServerLedger(
     // Liquidações conciliadas de extrato ficam só no servidor: já compõem o saldo bancário.
     if (raw?.reconciledAcquirer) continue;
     const amount = Number(raw?.amount);
-    if (typeof raw?.id !== "string" || typeof raw?.date !== "string" || !(amount > 0)) continue;
+    // Defesa contra dados malformados no servidor: uma data que não é AAAA-MM-DD derrubava a tela
+    // (`RangeError: Invalid time value` ao calcular os prazos).
+    if (typeof raw?.id !== "string" || !isISODate(raw?.date) || !(amount > 0)) continue;
+    if (raw.dueDate != null && !isISODate(raw.dueDate)) continue;
     entries.push({
       id: raw.id,
       businessId: "custom",
@@ -387,7 +397,7 @@ export function parseServerLedger(
   }
   const paid: PaidRecord[] = [];
   for (const raw of c.paid as Record<string, unknown>[]) {
-    if (typeof raw?.payableId !== "string" || typeof raw?.paidDate !== "string") continue;
+    if (typeof raw?.payableId !== "string" || !isISODate(raw?.paidDate)) continue;
     const markedAt = Number(raw.markedAt);
     paid.push({
       payableId: raw.payableId,

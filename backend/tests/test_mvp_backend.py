@@ -1138,5 +1138,40 @@ class TestPrefluxMvpBackend(unittest.TestCase):
         conn.close()
 
 
+    def test_input_validation_rejects_values_the_app_never_sends(self) -> None:
+        """Valores impossíveis viravam dados guardados (e uma data inválida derrubava o app na sincronização)."""
+        from pydantic import ValidationError
+
+        from backend.app import CompanyProfileUpdate, LedgerEntryCreate
+
+        bad_profiles = [
+            {"monthlySales": -5000}, {"monthlySales": 1e15}, {"encumberedReceivablesPct": 500},
+            {"historyDays": -10}, {"balanceDate": "ontem"}, {"balanceDate": "2026-13-40"},
+            {"segment": "Pet shop"}, {"tenure": "Desde sempre"}, {"taxRegime": "Lucro Real"},
+            {"bills": [{"label": "A", "amount": 100, "day": 0}]},
+            {"bills": [{"label": "A", "amount": 100, "day": 40}]},
+            {"bills": [{"label": "A", "amount": -100, "day": 5}]},
+        ]
+        for body in bad_profiles:
+            with self.assertRaises(ValidationError, msg=body):
+                CompanyProfileUpdate(**body)
+        # O que o app envia continua aceito, inclusive saldo negativo (cheque especial).
+        ok = CompanyProfileUpdate(
+            name="Boteco da Vila", segment="Bar e restaurante", taxRegime="Simples Nacional",
+            tenure="Mais de 2 anos", initialBalance=-1234.56, monthlySales=38000, encumberedReceivablesPct=0,
+            historyDays=0, balanceDate="2026-11-12", bills=[{"label": "Aluguel", "amount": 2500, "day": 5}],
+        )
+        self.assertEqual(ok.initialBalance, -1234.56)
+        self.assertEqual(CompanyProfileUpdate(balanceDate=None).balanceDate, None)
+
+        good = {"id": "custom-manual-1", "kind": "in", "amount": 100, "method": "Pix", "description": "x", "date": "2026-11-12"}
+        for patch in ({"date": "abc"}, {"date": "2026-02-30"}, {"dueDate": "amanhã"}, {"kind": "talvez"},
+                      {"installments": 0}, {"installments": 1000}):
+            with self.assertRaises(ValidationError, msg=patch):
+                LedgerEntryCreate(**{**good, **patch})
+        self.assertEqual(LedgerEntryCreate(**good).date, "2026-11-12")
+        self.assertIsNone(LedgerEntryCreate(**{k: v for k, v in good.items() if k != "date"}).date)
+        self.assertEqual(LedgerEntryCreate(**{**good, "future": True, "dueDate": "2026-12-01", "installments": 12}).installments, 12)
+
 if __name__ == "__main__":
     unittest.main()

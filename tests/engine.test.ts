@@ -1049,3 +1049,36 @@ test("Formas de pagamento medidas na planilha importada substituem as do segment
   assert.equal(plain.business.paymentShares, undefined);
   assert.equal(plain.data.importedPaymentMix, undefined);
 });
+
+test("Saldo com sinal: valores negativos (cheque especial) não viram positivos", async () => {
+  const { parseSignedBRL, parseBRL } = await import("../src/lib/format.ts");
+  assert.equal(parseSignedBRL("-2.500,00"), -2500);
+  assert.equal(parseSignedBRL("−1.234,56"), -1234.56);
+  assert.equal(parseSignedBRL("R$ -800"), -800);
+  assert.equal(parseSignedBRL("(300,00)"), -300);
+  assert.equal(parseSignedBRL("4.000"), 4000);
+  assert.equal(parseSignedBRL("-0"), 0);
+  assert.ok(!Object.is(parseSignedBRL("-0"), -0));
+  // Venda, conta e lançamento continuam sem sinal.
+  assert.equal(parseBRL("-2.500,00"), 2500);
+});
+
+test("Sincronização do caixa: datas inválidas vindas do servidor são descartadas sem derrubar o app", async () => {
+  const { parseServerLedger, isISODate } = await import("../src/lib/apiClient.ts");
+  assert.ok(isISODate("2026-11-12"));
+  for (const bad of ["abc", "2026-13-01", "2026-02-30", "12/11/2026", "2026-11-12T00:00:00Z", null, 20261112]) {
+    assert.equal(isISODate(bad), false, String(bad));
+  }
+  const parsed = parseServerLedger({
+    entries: [
+      { id: "ok", kind: "in", amount: 100, method: "Pix", description: "x", category: "Vendas", date: "2026-11-10", installments: 1 },
+      { id: "data-ruim", kind: "in", amount: 100, method: "Pix", description: "x", category: "Vendas", date: "abc", installments: 1 },
+      { id: "venc-ruim", kind: "out", amount: 50, method: "Boleto", description: "x", category: "Fornecedor",
+        date: "2026-11-10", future: true, dueDate: "2026-02-30", installments: 1 },
+    ],
+    paid: [{ payableId: "a", paidDate: "ontem" }, { payableId: "b", paidDate: "2026-11-11" }],
+  });
+  assert.ok(parsed);
+  assert.deepEqual(parsed.entries.map((e) => e.id), ["ok"]);
+  assert.deepEqual(parsed.paid.map((p) => p.payableId), ["b"]);
+});

@@ -25,7 +25,7 @@ import {
   segmentDefaults,
   type CustomProfile,
 } from "../lib/customBusiness";
-import { formatBRL, formatShortDate, parseBRL } from "../lib/format";
+import { formatBRL, formatShortDate, parseBRL, parseSignedBRL } from "../lib/format";
 import { summarize } from "../lib/forecast";
 
 const steps = 5;
@@ -207,7 +207,7 @@ export function Onboarding({
       tenure,
       taxRegime,
       source,
-      initialBalance: parseBRL(initialBalanceText),
+      initialBalance: parseSignedBRL(initialBalanceText),
       monthlySales: Math.max(1000, parseBRL(monthlySalesText)),
       coverageMode: parsedBills.length > 0 ? "full_cash" : "sales_only",
       ...imported,
@@ -473,7 +473,8 @@ function AboutBusiness({
               <input
                 inputMode="decimal"
                 value={initialBalance}
-                onChange={(e) => onInitialBalance(e.target.value.replace(/[^\d.,]/g, ""))}
+                // O saldo pode estar negativo (cheque especial): o sinal de menos é aceito.
+                onChange={(e) => onInitialBalance(e.target.value.replace(/[^\d.,−-]/g, ""))}
                 placeholder="4.000,00"
                 className="min-w-0 flex-1 bg-transparent px-1.5 text-sm font-semibold tabular-nums text-ink outline-none"
               />
