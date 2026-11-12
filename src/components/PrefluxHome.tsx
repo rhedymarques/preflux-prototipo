@@ -352,9 +352,18 @@ export function PrefluxHome({
                 {business.forecastSource.modelName}, treinado em{" "}
                 {business.forecastSource.observedDays} dias do seu extrato, responde por{" "}
                 {Math.round(business.forecastSource.mlWeight * 100)}% da linha central (o peso
-                cresce até 90 dias de extrato). Erro médio (MAE) de{" "}
-                {formatBRL(business.forecastSource.mae)} contra{" "}
-                {formatBRL(business.forecastSource.baselineMae)} da média móvel de 28 dias.
+                cresce até 90 dias de extrato).
+                {business.forecastSource.holdoutDays > 0 &&
+                  business.forecastSource.observedDays >= business.forecastSource.holdoutDays && (
+                    <>
+                      {" "}
+                      Nos últimos {business.forecastSource.holdoutDays} dias do seu extrato, errou
+                      em média {formatBRL(business.forecastSource.mae)} por dia ao prever o
+                      movimento de cada dia (a média móvel de 28 dias errou{" "}
+                      {formatBRL(business.forecastSource.baselineMae)}). Isso mede o acerto dia a
+                      dia no passado recente, não o acerto do saldo daqui a 30 ou 60 dias.
+                    </>
+                  )}
               </>
             ) : (
               <>
@@ -751,17 +760,24 @@ function MethodAccordion() {
         >
           <div className="rounded-xl bg-surface p-3">
             <p className="font-semibold text-ink">
-              1. Previsão estatística e Machine Learning (Random Forest)
+              1. Como a curva é calculada (e o que ainda não foi provado)
             </p>
             <p className="mt-1">
-              O motor preditivo utiliza <code>RandomForestRegressor</code> (100 árvores, validado no
-              repositório analítico <code>rhedymarques/antecipa-inovathon</code>) com variáveis de
-              calendário, defasagens e médias móveis. No holdout temporal de 60 dias sobre 620 dias
-              sintéticos, superou o baseline em todos os negócios: <strong>Mercado Bom Preço</strong>{" "}
-              (MAE R$ 464,85 vs. R$ 1.057,75 · −56,1%), <strong>Bar do Léo</strong> (MAE R$ 558,96 vs.
-              R$ 805,95 · −30,6%) e <strong>Linha &amp; Cor</strong> (MAE R$ 823,40 vs. R$ 1.165,79 ·
-              −29,4%). Para negócios recém-abertos (como o <strong>Café Primeiro Passo</strong>, com 14
-              dias), aplica-se uma floresta setorial separada com 18 negócios sintéticos do ramo.
+              Nos negócios de exemplo, a curva sai de premissas sintéticas: ritmo de vendas por dia
+              da semana, prazos de recebimento de cada forma de pagamento, custos e contas com
+              vencimento. Em &quot;Meu negócio&quot;, as mesmas regras usam o saldo, o faturamento,
+              a margem e as contas que você informou. Com a API ativa e um extrato importado, um{" "}
+              <code>RandomForestRegressor</code> treinado no seu histórico passa a pesar na curva,
+              mais quanto mais dias de extrato houver.
+            </p>
+            <p className="mt-1">
+              <strong>O que ainda não foi provado:</strong> o acerto em negócios reais. Os testes
+              feitos até aqui (inclusive os do repositório{" "}
+              <code>rhedymarques/antecipa-inovathon</code>) usaram séries sintéticas, geradas pelas
+              mesmas regras que o modelo aprende — eles mostram que o método funciona como
+              planejado, não quanto ele acerta o caixa de uma empresa de verdade. Essa medição
+              (comparar a previsão com o saldo que de fato aconteceu) é a próxima etapa, com os
+              extratos do piloto.
             </p>
           </div>
 

@@ -89,6 +89,8 @@ export function ProfileScreen({
         setOtpInput(res.devCode);
       }
       setAuthFeedback(res.message);
+    } else {
+      setAuthFeedback(res.message);
     }
   };
 

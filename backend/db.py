@@ -25,7 +25,24 @@ DEFAULT_DB_PATH = os.environ.get(
     "PREFLUX_SQLITE_PATH",
     str(Path(__file__).resolve().parent / "preflux_mvp.db"),
 )
-AUTH_SECRET = os.environ.get("PREFLUX_AUTH_SECRET", "preflux-ufscar-dev-secret-2026")
+DEV_AUTH_SECRET = "preflux-ufscar-dev-secret-2026"
+AUTH_SECRET = os.environ.get("PREFLUX_AUTH_SECRET", DEV_AUTH_SECRET)
+
+# Proteção do login por código: tentativas erradas por código e intervalo mínimo entre pedidos.
+OTP_MAX_ATTEMPTS = 5
+OTP_MIN_INTERVAL_S = 30
+
+
+class OtpCooldownError(Exception):
+    """Pedido de novo código antes do intervalo mínimo (`retry_after` em segundos)."""
+
+    def __init__(self, retry_after: int) -> None:
+        super().__init__(f"Aguarde {retry_after} s para pedir um novo código.")
+        self.retry_after = retry_after
+
+
+def is_production() -> bool:
+    return os.environ.get("PREFLUX_ENV", "development").strip().lower() == "production"
 
 
 def get_connection(db_path: Optional[str] = None) -> sqlite3.Connection:
@@ -51,7 +68,9 @@ def init_db(db_path: Optional[str] = None) -> None:
             CREATE TABLE IF NOT EXISTS auth_codes (
                 contact TEXT PRIMARY KEY,
                 code TEXT NOT NULL,
-                expires_at INTEGER NOT NULL
+                expires_at INTEGER NOT NULL,
+                issued_at INTEGER NOT NULL DEFAULT 0,
+                attempts INTEGER NOT NULL DEFAULT 0
             );
 
             CREATE TABLE IF NOT EXISTS sessions (
@@ -168,6 +187,11 @@ def init_db(db_path: Optional[str] = None) -> None:
             conn.execute("ALTER TABLE companies ADD COLUMN balance_date TEXT")
         if "gross_margin_pct" not in columns:
             conn.execute("ALTER TABLE companies ADD COLUMN gross_margin_pct REAL")
+        code_columns = {row["name"] for row in conn.execute("PRAGMA table_info(auth_codes)").fetchall()}
+        if "issued_at" not in code_columns:
+            conn.execute("ALTER TABLE auth_codes ADD COLUMN issued_at INTEGER NOT NULL DEFAULT 0")
+        if "attempts" not in code_columns:
+            conn.execute("ALTER TABLE auth_codes ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0")
         paid_columns = {row["name"] for row in conn.execute("PRAGMA table_info(paid_records)").fetchall()}
         if "marked_at" not in paid_columns:
             conn.execute("ALTER TABLE paid_records ADD COLUMN marked_at INTEGER NOT NULL DEFAULT 0")
@@ -179,22 +203,36 @@ def init_db(db_path: Optional[str] = None) -> None:
 
 
 def create_otp_code(contact: str, db_path: Optional[str] = None) -> str:
-    """Gera código OTP de 6 dígitos para login sem senha (e-mail ou WhatsApp)."""
+    """
+    Gera código OTP de 6 dígitos para login sem senha (e-mail ou WhatsApp). Recusa um novo pedido
+    para o mesmo contato antes de `OTP_MIN_INTERVAL_S` (`OtpCooldownError`): sem isso, pedir código
+    novo a cada 5 tentativas erradas zeraria o limite de tentativas.
+    """
     clean_contact = contact.strip().lower()
-    code = f"{secrets.randbelow(900000) + 100000}"
-    expires = int(time.time()) + 600  # 10 minutos
+    now = int(time.time())
     conn = get_connection(db_path)
+    last = conn.execute(
+        "SELECT issued_at FROM auth_codes WHERE contact = ?", (clean_contact,)
+    ).fetchone()
+    if last and now - int(last["issued_at"]) < OTP_MIN_INTERVAL_S:
+        conn.close()
+        raise OtpCooldownError(OTP_MIN_INTERVAL_S - (now - int(last["issued_at"])))
+    code = f"{secrets.randbelow(900000) + 100000}"
+    expires = now + 600  # 10 minutos
     with conn:
         conn.execute(
             """
-            INSERT INTO auth_codes (contact, code, expires_at)
-            VALUES (?, ?, ?)
-            ON CONFLICT(contact) DO UPDATE SET code = excluded.code, expires_at = excluded.expires_at
+            INSERT INTO auth_codes (contact, code, expires_at, issued_at, attempts)
+            VALUES (?, ?, ?, ?, 0)
+            ON CONFLICT(contact) DO UPDATE SET
+                code = excluded.code, expires_at = excluded.expires_at,
+                issued_at = excluded.issued_at, attempts = 0
             """,
-            (clean_contact, code, expires),
+            (clean_contact, code, expires, now),
         )
     conn.close()
-    print(f"[PREFLUX AUTH] Código de acesso para {clean_contact}: {code} (válido por 10 min)")
+    if not is_production():
+        print(f"[PREFLUX AUTH] Código de acesso para {clean_contact}: {code} (válido por 10 min)")
     return code
 
 
@@ -208,11 +246,23 @@ def verify_otp_and_create_session(
     now = int(time.time())
     conn = get_connection(db_path)
     row = conn.execute(
-        "SELECT code, expires_at FROM auth_codes WHERE contact = ?",
+        "SELECT code, expires_at, attempts FROM auth_codes WHERE contact = ?",
         (clean_contact,),
     ).fetchone()
 
-    if not row or row["code"] != code.strip() or row["expires_at"] < now:
+    if not row or row["expires_at"] < now:
+        conn.close()
+        return None
+    if not hmac.compare_digest(str(row["code"]), str(code).strip()):
+        # Tentativa errada: conta; na 5ª o código é descartado e é preciso pedir outro.
+        with conn:
+            if int(row["attempts"]) + 1 >= OTP_MAX_ATTEMPTS:
+                conn.execute("DELETE FROM auth_codes WHERE contact = ?", (clean_contact,))
+            else:
+                conn.execute(
+                    "UPDATE auth_codes SET attempts = attempts + 1 WHERE contact = ?",
+                    (clean_contact,),
+                )
         conn.close()
         return None
 

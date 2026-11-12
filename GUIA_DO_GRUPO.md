@@ -22,7 +22,7 @@ pnpm dev
 Para validar tipagem, testes automatizados e builds:
 ```bash
 pnpm typecheck      # checagem de tipos
-pnpm test           # 9 testes automatizados do motor de caixa
+pnpm test           # testes automatizados do motor de caixa (o número exato está no HANDOFF.md)
 pnpm build          # bundle de produção em dist/
 pnpm build:single   # recompila preflux_app.html auto-contido
 ```
@@ -48,7 +48,7 @@ pnpm build:single   # recompila preflux_app.html auto-contido
    - Mostre o gráfico com **caminho central**, **variação possível (IC 95%)** e a pílula automática do **Dia mais apertado**.
    - **Plano Combinado**: clique no botão `+ Projetar` em mais de uma medida na lista (por exemplo, *Segurar gastos* + *Renegociar prazo*) e veja a linha laranja tracejada somar os efeitos em tempo real, exibindo o ganho acumulado e o aviso comemorativo de superação do déficit.
    - Role até os simuladores de **Desconto no Pix** e **Limite de parcelas** para demonstrar o cálculo de elasticidade e proteção de margem.
-   - Abra o acordeão **"Como calculamos esta demonstração"** para apresentar a fundamentação científica: modelo `Random Forest` com holdout temporal de 60 dias (redução de erro de até 56,1% sobre o baseline nos casos individuais e floresta setorial para negócios recém-abertos) e 2.000 trajetórias de Monte Carlo.
+   - Abra o acordeão **"Como calculamos esta demonstração"** para explicar como a curva é montada (prazos de recebimento, contas com vencimento, faixa de 95% por Monte Carlo) e **o que ainda não foi provado**. Não apresente o "−56,1% de erro" do `antecipa-inovathon` como precisão: ele foi medido em séries sintéticas geradas pelas mesmas regras que o modelo aprende. O que dizer: *"o método está implementado e testado; a medição do acerto em caixa real é a próxima etapa, com os extratos do piloto"* — e, se já houver, mostre o resultado do backtest (seção 4).
 6. **Tela de `Perfil e conexões`**:
    - Clique no avatar no topo direito para mostrar a edição rápida do negócio, adição de fontes simuladas (incluindo upload real de CSV) e o botão **"Exportar dados"** (que baixa o `.csv` real de 60 dias).
 
@@ -62,3 +62,15 @@ pnpm build:single   # recompila preflux_app.html auto-contido
   - Em **descasamento de prazo** (*Bar do Léo*, *Linha & Cor*), medidas de prazo (fornecedor, Pix/parcelas, antecipação parcial) resolvem a janela até o dinheiro entrar.
   - Em **pressão de margem** (*Mercado Bom Preço*), promoções que queimam margem são bloqueadas com justificativa explícita.
   - Em **pouco histórico** (*Café Primeiro Passo* ou negócio com menos de 6 meses), a faixa de incerteza é mais larga e acompanhada de alerta de cautela.
+
+---
+
+## 4. Medindo o Acerto com Extratos Reais (Backtest)
+
+Antes de afirmar qualquer precisão, rode o backtest com um extrato real (anonimizado) de pelo menos 4 meses:
+
+```bash
+python3 -m backend.backtest --file extrato.ofx --segment "Bar e restaurante"
+```
+
+Ele refaz a previsão a partir de várias datas do passado, usando só o que se sabia em cada data, e compara com o saldo que de fato aconteceu 7, 15 e 30 dias depois. O resultado vem lado a lado com dois métodos simples (média dos últimos 28 dias e "saldo não muda"). **Se a Preflux não ganhar desses métodos simples, diga isso** — é um resultado honesto e indica onde melhorar. Detalhes em `HANDOFF.md`.

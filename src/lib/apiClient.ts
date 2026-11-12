@@ -116,8 +116,16 @@ export async function requestOtpCode(
         message: data.message,
       };
     }
+    // O servidor respondeu e recusou (pedido repetido, falha no envio…): mostra o motivo em vez de
+    // cair no modo local, que daria a impressão de login feito sem servidor.
+    const err = await res.json().catch(() => ({}));
+    return {
+      ok: false,
+      message:
+        typeof err.detail === "string" ? err.detail : "Não foi possível gerar o código agora.",
+    };
   } catch {
-    // Fallback local quando rodando sem servidor Python ativo
+    // Fallback local só quando o servidor não está acessível (protótipo sem backend).
   }
   const fallbackCode = String(Math.floor(100000 + Math.random() * 900000));
   if (typeof window !== "undefined") {
@@ -297,6 +305,7 @@ export function parseServerForecast(bundle: unknown): ServerForecast | null {
       monteCarloPaths: Number(f.monteCarlo?.paths || 2000),
       observedDays: Number(f.model.observedDays || 0),
       mlWeight: Number(f.model.mlWeight || 0),
+      holdoutDays: Number(f.model.holdoutDays || 0),
     },
   };
 }

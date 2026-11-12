@@ -10,6 +10,8 @@ Exponibiliza:
 
 from __future__ import annotations
 
+import hmac
+import json
 import os
 import time
 from datetime import date
@@ -20,10 +22,13 @@ from fastapi import Depends, FastAPI, Header, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
-from .alerts import measure_d15_action_outcomes, run_morning_whatsapp_digest
+from .alerts import _default_whatsapp_transport, measure_d15_action_outcomes, run_morning_whatsapp_digest
 from .calendar_br import build_regime_bills, current_reference_date
 from .db import (
+    DEV_AUTH_SECRET,
+    OtpCooldownError,
     create_otp_code,
+    is_production,
     get_company_state,
     get_connection,
     get_session_context,
@@ -45,12 +50,52 @@ app = FastAPI(
     description="Backend Multi-Tenant FastAPI + Walk-Forward RF / Monte Carlo (2.000) + Copiloto Híbrido IA + Alertas WhatsApp",
 )
 
+# Origens liberadas por padrão no desenvolvimento: Vite (dev e preview) e o preflux_app.html
+# aberto direto do disco (o navegador envia a origem "null").
+DEV_CORS_ORIGINS = [
+    "http://localhost:5173",
+    "http://127.0.0.1:5173",
+    "http://localhost:4173",
+    "http://127.0.0.1:4173",
+    "null",
+]
+
+
+def check_production_config() -> List[str]:
+    """
+    Problemas que impedem rodar com PREFLUX_ENV=production. Em produção o servidor não sobe com
+    o segredo de sessão de desenvolvimento, sem a lista de origens permitidas ou sem um canal
+    para entregar o código de login (que nunca é devolvido na resposta).
+    """
+    problems: List[str] = []
+    if os.environ.get("PREFLUX_AUTH_SECRET", "").strip() in ("", DEV_AUTH_SECRET):
+        problems.append("Defina PREFLUX_AUTH_SECRET (o valor de desenvolvimento não é aceito).")
+    if not os.environ.get("PREFLUX_CORS_ORIGINS", "").strip():
+        problems.append("Defina PREFLUX_CORS_ORIGINS com as origens do app (separadas por vírgula).")
+    if not os.environ.get("WHATSAPP_API_URL", "").strip():
+        problems.append("Defina WHATSAPP_API_URL: em produção o código de login é enviado por WhatsApp.")
+    if os.environ.get("PREFLUX_CRON_SECRET", "").strip() == "":
+        problems.append("Defina PREFLUX_CRON_SECRET para proteger as rotas agendadas.")
+    return problems
+
+
+def allowed_origins() -> List[str]:
+    raw = os.environ.get("PREFLUX_CORS_ORIGINS", "").strip()
+    return [o.strip() for o in raw.split(",") if o.strip()] if raw else DEV_CORS_ORIGINS
+
+
+if is_production():
+    _problems = check_production_config()
+    if _problems:
+        raise RuntimeError("Configuração de produção incompleta: " + " ".join(_problems))
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_origins=allowed_origins(),
+    # O app autentica por cabeçalho Authorization (Bearer), não por cookie.
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type", "X-Cron-Secret"],
 )
 
 
@@ -184,7 +229,7 @@ def require_auth(authorization: Optional[str] = Header(default=None)) -> Dict[st
 
 def _verify_cron_secret(x_cron_secret: Optional[str]) -> None:
     expected = os.environ.get("PREFLUX_CRON_SECRET", "").strip()
-    if expected and (x_cron_secret or "").strip() != expected:
+    if expected and not hmac.compare_digest((x_cron_secret or "").strip(), expected):
         raise HTTPException(status_code=403, detail="Chave PREFLUX_CRON_SECRET inválida para job agendado.")
 
 
@@ -243,15 +288,44 @@ def get_brazil_bill_templates(regime: str = "Simples Nacional", monthly_sales: f
 # =============================================================================
 # Rotas de Autenticação (Magic Link / Código OTP)
 # =============================================================================
+def deliver_login_code(contact: str, code: str, transport: Optional[Any] = None) -> None:
+    """Envia o código de login por WhatsApp (produção). Falha de envio vira erro 502."""
+    url = os.environ.get("WHATSAPP_API_URL", "").strip()
+    token = os.environ.get("WHATSAPP_API_TOKEN", "").strip()
+    headers = {"Content-Type": "application/json"}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    message = f"Seu código de acesso à Preflux é {code}. Ele vale por 10 minutos. Não compartilhe."
+    payload = json.dumps({"to": contact, "message": message}).encode("utf-8")
+    try:
+        (transport or _default_whatsapp_transport)(url, payload, headers, 5.0)
+    except Exception as exc:  # noqa: BLE001 - qualquer falha de rede vira 502 para o app
+        raise HTTPException(status_code=502, detail="Não foi possível enviar o código agora.") from exc
+
+
 @app.post("/api/auth/request-code")
 def request_login_code(body: AuthCodeRequest) -> Dict[str, Any]:
-    code = create_otp_code(body.contact)
-    dev_mode = os.environ.get("PREFLUX_ENV", "development") != "production"
+    try:
+        code = create_otp_code(body.contact)
+    except OtpCooldownError as exc:
+        raise HTTPException(
+            status_code=429,
+            detail=str(exc),
+            headers={"Retry-After": str(exc.retry_after)},
+        ) from exc
+    if is_production():
+        deliver_login_code(body.contact.strip(), code)
+        return {
+            "ok": True,
+            "contact": body.contact.strip().lower(),
+            "message": "Enviamos um código de 6 dígitos para o seu WhatsApp.",
+            "devCode": None,
+        }
     return {
         "ok": True,
         "contact": body.contact.strip().lower(),
         "message": "Código de 6 dígitos gerado. No modo local, ele é exibido abaixo e no console do servidor.",
-        "devCode": code if dev_mode else None,
+        "devCode": code,
     }
 
 
