@@ -559,6 +559,25 @@ def upsert_company_profile(
     return get_company_state(company_id, user_id, db_path=db_path)
 
 
+def delete_user_account(user_id: str, db_path: Optional[str] = None) -> bool:
+    """
+    Direito ao esquecimento (LGPD): apaga o usuário e, em cascata, suas empresas, contas,
+    lançamentos, baixas, histórico importado, decisões registradas, alertas e sessões, além de
+    códigos de login pendentes do mesmo contato.
+    """
+    conn = get_connection(db_path)
+    user = conn.execute("SELECT contact FROM users WHERE id = ?", (user_id,)).fetchone()
+    if not user:
+        conn.close()
+        return False
+    with conn:
+        conn.execute("DELETE FROM auth_codes WHERE contact = ?", (user["contact"],))
+        conn.execute("DELETE FROM sessions WHERE user_id = ?", (user_id,))
+        conn.execute("DELETE FROM users WHERE id = ?", (user_id,))
+    conn.close()
+    return True
+
+
 def replace_company_ledger(
     company_id: str,
     user_id: str,

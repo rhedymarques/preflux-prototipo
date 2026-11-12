@@ -334,6 +334,25 @@ export async function fetchServerForecast(baseDate?: string): Promise<ServerFore
   }
 }
 
+/**
+ * Apaga a conta no servidor (contato, empresa, contas, lançamentos, histórico). "no-session" quando
+ * não há login real; "failed" quando o servidor não respondeu — os dados do servidor continuam lá.
+ */
+export async function deleteServerAccount(): Promise<"deleted" | "no-session" | "failed"> {
+  const token = realSessionToken();
+  if (!token) return "no-session";
+  try {
+    const res = await fetchWithTimeout(
+      "/api/account",
+      { method: "DELETE", headers: { Authorization: `Bearer ${token}` } },
+      6000,
+    );
+    return res.ok || res.status === 404 ? "deleted" : "failed";
+  } catch {
+    return "failed";
+  }
+}
+
 /** Token da sessão real do MVP, ou `null` sem login (ou com sessão apenas local). */
 export function realSessionToken(): string | null {
   const session = loadMvpSession();

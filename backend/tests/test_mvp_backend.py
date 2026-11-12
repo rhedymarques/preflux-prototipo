@@ -948,6 +948,8 @@ class TestPrefluxMvpBackend(unittest.TestCase):
         with mock.patch.dict(os.environ, {"PREFLUX_ENV": "production"}, clear=False):
             for key in ("PREFLUX_AUTH_SECRET", "PREFLUX_CORS_ORIGINS", "WHATSAPP_API_URL", "PREFLUX_CRON_SECRET"):
                 os.environ.pop(key, None)
+            for key in ("PREFLUX_SMTP_HOST", "PREFLUX_SMTP_FROM"):
+                os.environ.pop(key, None)
             self.assertEqual(len(check_production_config()), 4)
             os.environ.update({
                 "PREFLUX_AUTH_SECRET": "um-segredo-de-verdade",
@@ -959,11 +961,29 @@ class TestPrefluxMvpBackend(unittest.TestCase):
                 self.assertEqual(check_production_config(), [])
                 self.assertEqual(allowed_origins(), ["https://app.preflux.com.br", "https://preflux.com.br"])
                 sent = []
-                deliver_login_code("+5516999990000", "123456", transport=lambda url, body, headers, timeout: sent.append(json.loads(body)))
+                channel = deliver_login_code("+5516999990000", "123456", transport=lambda url, body, headers, timeout: sent.append(json.loads(body)))
+                self.assertEqual(channel, "whatsapp")
                 self.assertEqual(sent[0]["to"], "+5516999990000")
                 self.assertIn("123456", sent[0]["message"])
+                # E-mail sem SMTP configurado: recusa clara (422), sem tentar enviar.
+                from fastapi import HTTPException
+
+                with self.assertRaises(HTTPException) as ctx:
+                    deliver_login_code("ana@padaria.com.br", "123456")
+                self.assertEqual(ctx.exception.status_code, 422)
+                # Só e-mail configurado também satisfaz a exigência de canal.
+                os.environ.pop("WHATSAPP_API_URL")
+                os.environ.update({"PREFLUX_SMTP_HOST": "smtp.example", "PREFLUX_SMTP_FROM": "Preflux <nao-responda@preflux.com.br>"})
+                self.assertEqual(check_production_config(), [])
+                mails = []
+                self.assertEqual(deliver_login_code("ana@padaria.com.br", "654321", smtp_send=mails.append), "email")
+                self.assertEqual(mails[0]["To"], "ana@padaria.com.br")
+                self.assertIn("654321", mails[0].get_content())
+                with self.assertRaises(HTTPException) as ctx:
+                    deliver_login_code("+5516999990000", "123456")
+                self.assertEqual(ctx.exception.status_code, 422)
             finally:
-                for key in ("PREFLUX_AUTH_SECRET", "PREFLUX_CORS_ORIGINS", "WHATSAPP_API_URL", "PREFLUX_CRON_SECRET"):
+                for key in ("PREFLUX_AUTH_SECRET", "PREFLUX_CORS_ORIGINS", "WHATSAPP_API_URL", "PREFLUX_CRON_SECRET", "PREFLUX_SMTP_HOST", "PREFLUX_SMTP_FROM"):
                     os.environ.pop(key, None)
         # Desenvolvimento: só localhost e o arquivo aberto do disco (origem "null"), nunca "*".
         self.assertNotIn("*", allowed_origins())
@@ -1044,6 +1064,67 @@ class TestPrefluxMvpBackend(unittest.TestCase):
         few = generate_mvp_forecast(dict(state, dailyHistory=history[:20]), base_date=start)
         self.assertEqual(few["model"]["levelCalibration"]["weight"], 0.0)
         self.assertEqual(few["model"]["levelCalibration"]["shiftPerDay"], 0.0)
+
+
+    def test_backtest_observed_priors_report(self) -> None:
+        """Premissas medidas no extrato, com valores conferíveis à mão."""
+        from backend.backtest import DayFlow, format_priors, observed_priors
+
+        start = date(2026, 3, 1)  # domingo
+        flows = []
+        for k in range(28):
+            d = start + timedelta(days=k)
+            inflow = 2000.0 if d.weekday() == 5 else 1000.0  # sábado vale o dobro
+            flows.append(DayFlow(d, inflow, inflow * 0.8))
+        obs = observed_priors(flows, acquirer_share=0.4)
+        self.assertAlmostEqual(obs["typicalNetMargin"], 0.2, places=4)
+        # Média semanal = 8000/7; sábado = 2000 ÷ (8000/7) = 1,75; demais = 0,875.
+        self.assertEqual(obs["weekday"], [0.88, 0.88, 0.88, 0.88, 0.88, 0.88, 1.75])
+        self.assertEqual(obs["cardShare"], 0.4)
+        self.assertGreater(obs["sigmaRatio"], 0.0)
+        text = format_priors(obs, "Bar e restaurante")
+        self.assertIn("20.0% × 10.0%", text)
+        self.assertIn("Margem bruta não é mensurável", text)
+        self.assertEqual(observed_priors([]), {})
+
+
+    def test_delete_account_removes_everything(self) -> None:
+        """Direito ao esquecimento: a conta e tudo o que depende dela somem, e o token deixa de valer."""
+        import sqlite3
+
+        from backend.db import get_session_context, merge_company_ledger, upsert_history_daily
+
+        code = create_otp_code("apagar@preflux.com.br", db_path=self.tmp_db.name)
+        sess = verify_otp_and_create_session("apagar@preflux.com.br", code, db_path=self.tmp_db.name)
+        cid, uid, token = sess["company"]["id"], sess["user"]["id"], sess["token"]
+        merge_company_ledger(
+            cid, uid,
+            [{"id": "custom-manual-1794000000000", "kind": "in", "amount": 10.0, "method": "Pix", "date": "2026-11-10"}],
+            [{"payableId": "x", "paidDate": "2026-11-10", "markedAt": 1}], ["custom-manual-1"], [],
+            db_path=self.tmp_db.name,
+        )
+        upsert_history_daily(cid, [{"date": "2026-11-01", "inflow": 1.0, "outflow": 1.0}], db_path=self.tmp_db.name)
+        other = verify_otp_and_create_session(
+            "outro@preflux.com.br", create_otp_code("outro@preflux.com.br", db_path=self.tmp_db.name), db_path=self.tmp_db.name
+        )
+
+        os.environ["PREFLUX_SQLITE_PATH"] = self.tmp_db.name
+        import backend.db as db_mod
+
+        db_mod.DEFAULT_DB_PATH = self.tmp_db.name
+        from backend.app import delete_account
+
+        self.assertTrue(delete_account(ctx={"company_id": cid, "user_id": uid})["ok"])
+        self.assertIsNone(get_session_context(f"Bearer {token}", db_path=self.tmp_db.name))
+        conn = sqlite3.connect(self.tmp_db.name)
+        for table in ("companies", "bills", "ledger_entries", "paid_records", "ledger_tombstones", "history_daily", "sessions"):
+            col = "owner_user_id" if table == "companies" else ("user_id" if table == "sessions" else "company_id")
+            key = uid if table in ("companies", "sessions") else cid
+            self.assertEqual(conn.execute(f"SELECT COUNT(*) FROM {table} WHERE {col} = ?", (key,)).fetchone()[0], 0, table)
+        self.assertEqual(conn.execute("SELECT COUNT(*) FROM users WHERE id = ?", (uid,)).fetchone()[0], 0)
+        # Outro usuário intacto.
+        self.assertEqual(conn.execute("SELECT COUNT(*) FROM users WHERE id = ?", (other["user"]["id"],)).fetchone()[0], 1)
+        conn.close()
 
 
 if __name__ == "__main__":

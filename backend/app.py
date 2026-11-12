@@ -13,10 +13,12 @@ from __future__ import annotations
 import hmac
 import json
 import os
+import smtplib
 import time
+from email.message import EmailMessage
 from datetime import date
 import uuid
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 from fastapi import Depends, FastAPI, Header, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
@@ -28,6 +30,7 @@ from .db import (
     DEV_AUTH_SECRET,
     OtpCooldownError,
     create_otp_code,
+    delete_user_account,
     is_production,
     get_company_state,
     get_connection,
@@ -72,8 +75,11 @@ def check_production_config() -> List[str]:
         problems.append("Defina PREFLUX_AUTH_SECRET (o valor de desenvolvimento não é aceito).")
     if not os.environ.get("PREFLUX_CORS_ORIGINS", "").strip():
         problems.append("Defina PREFLUX_CORS_ORIGINS com as origens do app (separadas por vírgula).")
-    if not os.environ.get("WHATSAPP_API_URL", "").strip():
-        problems.append("Defina WHATSAPP_API_URL: em produção o código de login é enviado por WhatsApp.")
+    if not (whatsapp_configured() or smtp_configured()):
+        problems.append(
+            "Configure um canal para o código de login: WHATSAPP_API_URL e/ou "
+            "PREFLUX_SMTP_HOST + PREFLUX_SMTP_FROM (e-mail)."
+        )
     if os.environ.get("PREFLUX_CRON_SECRET", "").strip() == "":
         problems.append("Defina PREFLUX_CRON_SECRET para proteger as rotas agendadas.")
     return problems
@@ -288,19 +294,65 @@ def get_brazil_bill_templates(regime: str = "Simples Nacional", monthly_sales: f
 # =============================================================================
 # Rotas de Autenticação (Magic Link / Código OTP)
 # =============================================================================
-def deliver_login_code(contact: str, code: str, transport: Optional[Any] = None) -> None:
-    """Envia o código de login por WhatsApp (produção). Falha de envio vira erro 502."""
+def whatsapp_configured() -> bool:
+    return bool(os.environ.get("WHATSAPP_API_URL", "").strip())
+
+
+def smtp_configured() -> bool:
+    return bool(os.environ.get("PREFLUX_SMTP_HOST", "").strip() and os.environ.get("PREFLUX_SMTP_FROM", "").strip())
+
+
+def _default_smtp_send(message: EmailMessage) -> None:
+    host = os.environ["PREFLUX_SMTP_HOST"].strip()
+    port = int(os.environ.get("PREFLUX_SMTP_PORT", "587"))
+    user = os.environ.get("PREFLUX_SMTP_USER", "").strip()
+    password = os.environ.get("PREFLUX_SMTP_PASSWORD", "")
+    use_ssl = port == 465
+    with (smtplib.SMTP_SSL(host, port, timeout=10) if use_ssl else smtplib.SMTP(host, port, timeout=10)) as server:
+        if not use_ssl and os.environ.get("PREFLUX_SMTP_STARTTLS", "true").strip().lower() != "false":
+            server.starttls()
+        if user:
+            server.login(user, password)
+        server.send_message(message)
+
+
+def deliver_login_code(
+    contact: str,
+    code: str,
+    transport: Optional[Any] = None,
+    smtp_send: Optional[Callable[[EmailMessage], None]] = None,
+) -> str:
+    """
+    Envia o código de login (produção): e-mail por SMTP quando o contato é um e-mail, WhatsApp
+    caso contrário. Devolve o canal usado. Canal não configurado vira 422; falha de envio, 502.
+    """
+    text = f"Seu código de acesso à Preflux é {code}. Ele vale por 10 minutos. Não compartilhe."
+    if "@" in contact:
+        if not smtp_configured():
+            raise HTTPException(status_code=422, detail="Login por e-mail indisponível. Use seu WhatsApp.")
+        message = EmailMessage()
+        message["Subject"] = "Seu código de acesso à Preflux"
+        message["From"] = os.environ["PREFLUX_SMTP_FROM"].strip()
+        message["To"] = contact
+        message.set_content(text)
+        try:
+            (smtp_send or _default_smtp_send)(message)
+        except Exception as exc:  # noqa: BLE001 - qualquer falha de envio vira 502 para o app
+            raise HTTPException(status_code=502, detail="Não foi possível enviar o código agora.") from exc
+        return "email"
+    if not whatsapp_configured():
+        raise HTTPException(status_code=422, detail="Login por WhatsApp indisponível. Use seu e-mail.")
     url = os.environ.get("WHATSAPP_API_URL", "").strip()
     token = os.environ.get("WHATSAPP_API_TOKEN", "").strip()
     headers = {"Content-Type": "application/json"}
     if token:
         headers["Authorization"] = f"Bearer {token}"
-    message = f"Seu código de acesso à Preflux é {code}. Ele vale por 10 minutos. Não compartilhe."
-    payload = json.dumps({"to": contact, "message": message}).encode("utf-8")
+    payload = json.dumps({"to": contact, "message": text}).encode("utf-8")
     try:
         (transport or _default_whatsapp_transport)(url, payload, headers, 5.0)
     except Exception as exc:  # noqa: BLE001 - qualquer falha de rede vira 502 para o app
         raise HTTPException(status_code=502, detail="Não foi possível enviar o código agora.") from exc
+    return "whatsapp"
 
 
 @app.post("/api/auth/request-code")
@@ -314,11 +366,12 @@ def request_login_code(body: AuthCodeRequest) -> Dict[str, Any]:
             headers={"Retry-After": str(exc.retry_after)},
         ) from exc
     if is_production():
-        deliver_login_code(body.contact.strip(), code)
+        channel = deliver_login_code(body.contact.strip(), code)
         return {
             "ok": True,
             "contact": body.contact.strip().lower(),
-            "message": "Enviamos um código de 6 dígitos para o seu WhatsApp.",
+            "message": "Enviamos um código de 6 dígitos para o seu "
+            + ("e-mail." if channel == "email" else "WhatsApp."),
             "devCode": None,
         }
     return {
@@ -435,6 +488,17 @@ def wipe_company_data(ctx: Dict[str, str] = Depends(require_auth)) -> Dict[str, 
     conn.close()
     state = get_company_state(ctx["company_id"], ctx["user_id"])
     return {"ok": True, "company": state}
+
+
+@app.delete("/api/account")
+def delete_account(ctx: Dict[str, str] = Depends(require_auth)) -> Dict[str, Any]:
+    """
+    Direito ao esquecimento (LGPD): apaga a conta inteira — contato, empresas, contas, lançamentos,
+    histórico importado, decisões registradas, alertas e sessões. Não há como desfazer.
+    """
+    if not delete_user_account(ctx["user_id"]):
+        raise HTTPException(status_code=404, detail="Conta não encontrada.")
+    return {"ok": True}
 
 
 # =============================================================================

@@ -666,8 +666,9 @@ export function ProfileScreen({
         <Eyebrow>Privacidade</Eyebrow>
         <SectionTitle id="privacy-profile">Seus dados, sob seu controle</SectionTitle>
         <p className="mt-2 text-[13px] leading-relaxed text-muted">
-          Seus dados são usados só para gerar a sua previsão. Você pode exportar a previsão em CSV ou
-          restaurar os dados iniciais da demonstração a qualquer momento.
+          Seus dados são usados só para gerar a sua previsão. Ficam neste navegador e, se você entrar
+          com e-mail ou WhatsApp, no servidor da Preflux. Do extrato importado, só os totais por dia
+          vão ao servidor; as linhas ficam no seu aparelho, com CPF e CNPJ de terceiros mascarados.
         </p>
         <div className="mt-3 grid grid-cols-2 gap-2">
           <button
@@ -755,11 +756,15 @@ export function ProfileScreen({
               </button>
             </div>
             <h2 id="delete-title" className="mt-4 text-xl font-bold">
-              Apagar seus lançamentos e restaurar?
+              Apagar todos os seus dados?
             </h2>
             <p className="mt-2 text-sm leading-relaxed text-muted">
-              Esta ação remove lançamentos manuais, contas marcadas como pagas e o negócio
-              personalizado criados nesta sessão, restaurando o estado inicial da demonstração.
+              Remove deste navegador o seu negócio, lançamentos, contas pagas, extratos importados
+              e a sessão de login.
+              {session && !session.token.startsWith("local_token_")
+                ? " Também apaga sua conta no servidor: contato, negócio, contas, lançamentos e histórico."
+                : ""}{" "}
+              Não dá para desfazer. A demonstração volta ao estado inicial.
             </p>
             <button
               type="button"
@@ -769,7 +774,7 @@ export function ProfileScreen({
               }}
               className="mt-5 h-12 w-full rounded-full bg-risk text-sm font-semibold text-white"
             >
-              Confirmar exclusão e restaurar
+              Apagar meus dados
             </button>
             <button
               type="button"

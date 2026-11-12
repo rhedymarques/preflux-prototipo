@@ -78,7 +78,7 @@ Variáveis de ambiente opcionais do servidor (`backend/`):
 - `GEMINI_API_KEY` ou `OPENAI_API_KEY`: ativa o conector HTTP real para Gemini 2.5 Flash ou GPT-4o-mini com payload Zero-PII e validação de JSON Schema (fallback determinístico automático em `< 3s` se ausente).
 - `WHATSAPP_API_URL` e `WHATSAPP_API_TOKEN`: ativa o disparo HTTP real nos alertas matinais (modo `dry_run` auditável por padrão).
 - `PREFLUX_REFERENCE_DATE` (opcional, `YYYY-MM-DD`): fixa a data que o servidor trata como "hoje"; sem ela vale a data corrente no fuso de Brasília.
-- `PREFLUX_ENV=production`: exige `PREFLUX_AUTH_SECRET` próprio, `PREFLUX_CORS_ORIGINS` (origens do app, separadas por vírgula), `WHATSAPP_API_URL` (o código de login é enviado por WhatsApp e não aparece na resposta) e `PREFLUX_CRON_SECRET`; sem eles o servidor não sobe.
+- `PREFLUX_ENV=production`: exige `PREFLUX_AUTH_SECRET` próprio, `PREFLUX_CORS_ORIGINS` (origens do app, separadas por vírgula), um canal para o código de login — `WHATSAPP_API_URL` e/ou SMTP (`PREFLUX_SMTP_HOST`, `PREFLUX_SMTP_FROM`, `PREFLUX_SMTP_USER`, `PREFLUX_SMTP_PASSWORD`, `PREFLUX_SMTP_PORT`); o código nunca aparece na resposta e `PREFLUX_CRON_SECRET`; sem eles o servidor não sobe.
 - `PREFLUX_CRON_SECRET`: protege as rotas agendadas `POST /api/alerts/morning-digest` e `POST /api/outcomes/measure`.
 
 ### Opção 3 — GitHub Pages (Link público na web)
@@ -96,10 +96,10 @@ Todos os comandos abaixo foram verificados e devem rodar com código `0`:
 # Verificar tipagem TypeScript
 pnpm typecheck
 
-# Executar testes automatizados do frontend, motor, Relatório Executivo PDF, atalhos, curva do servidor, premissas compartilhadas, calendário bancário e data real (27 testes)
+# Executar testes automatizados do frontend, motor, Relatório Executivo PDF, atalhos, curva do servidor, premissas compartilhadas, calendário bancário e data real (28 testes)
 pnpm test
 
-# Executar testes automatizados do backend FastAPI (20 suítes: backtest sem vazamento do futuro, proteção do login e configuração de produção, mescla do caixa entre dois aparelhos, margem informada pelo lojista, paridade do motor e do caixa com o app, calendário para qualquer ano, importação de extrato, data do cliente validada, premissas de custo compartilhadas com o frontend, FEBRABAN, OFX, Auth RLS, Walk-Forward + Monte Carlo 2000, LLM Zero-PII/Guardrails, Alertas WhatsApp e Aferição D+15)
+# Executar testes automatizados do backend FastAPI (23 suítes: nível do fluxo pelo extrato, relatório de premissas, exclusão completa da conta, backtest sem vazamento do futuro, proteção do login e configuração de produção, mescla do caixa entre dois aparelhos, margem informada pelo lojista, paridade do motor e do caixa com o app, calendário para qualquer ano, importação de extrato, data do cliente validada, premissas de custo compartilhadas com o frontend, FEBRABAN, OFX, Auth RLS, Walk-Forward + Monte Carlo 2000, LLM Zero-PII/Guardrails, Alertas WhatsApp e Aferição D+15)
 pnpm test:api
 
 # Executar jobs agendados via CLI (Alertas Matinais WhatsApp e Aferição D+15 do Data Flywheel)
@@ -109,6 +109,11 @@ python3 -m backend.jobs measure-outcomes
 # Medir o acerto da previsão com um extrato real anonimizado (rolling origin, 7/15/30 dias,
 # comparado com "média de 28 dias" e "saldo não muda")
 pnpm backtest --file extrato.ofx --segment "Bar e restaurante"
+# (o relatório também compara as premissas observadas no extrato com as do segmento)
+
+# Regressão de acerto do motor em 8 cenários GERADOS (para conferir se uma mudança piorou o motor;
+# não é evidência de precisão)
+python3 scripts/avaliar_cenarios.py
 
 # Gerar build de produção padrão em dist/
 pnpm build
