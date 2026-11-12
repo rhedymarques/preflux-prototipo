@@ -843,16 +843,36 @@ test("Mescla do caixa entre dispositivos: pendências e adoção do resultado", 
   assert.deepEqual(pending.deletedEntryIds, ["custom-manual-1"]);
   assert.deepEqual(pending.unpaid, [{ payableId: "custom-manual-1", at: 150 }]);
 
-  pending = sync.withUnpaid(pending, "custom-aluguel-2026-11-05", 200);
-  pending = sync.withUnpaid(pending, "custom-aluguel-2026-11-05", 300); // fica só o mais recente
-  assert.equal(pending.unpaid.filter((u) => u.payableId === "custom-aluguel-2026-11-05").length, 1);
-  // Marcar de novo antes de enviar anula o "desfazer".
-  assert.equal(sync.withoutUnpaid(pending, "custom-aluguel-2026-11-05").unpaid.length, 1);
+  const aluguel = "custom-aluguel-2026-11-05";
+  pending = sync.withUnpaid(pending, aluguel, 200);
+  pending = sync.withUnpaid(pending, aluguel, 300); // fica só o mais recente
+  assert.equal(pending.unpaid.filter((u) => u.payableId === aluguel).length, 1);
+
+  // Marcar de novo antes de enviar anula o "desfazer" e registra a baixa como nova (é o que
+  // permite ao servidor distinguir uma baixa feita agora de um reenvio do estado antigo).
+  const remarked = sync.withNewlyPaid(pending, aluguel);
+  assert.equal(remarked.unpaid.some((u) => u.payableId === aluguel), false);
+  assert.deepEqual(remarked.newlyPaid, [aluguel]);
+  assert.deepEqual(sync.withNewlyPaid(remarked, aluguel).newlyPaid, [aluguel], "não duplica");
+  // E desfazer de novo tira a baixa da lista de novas.
+  assert.deepEqual(sync.withUnpaid(remarked, aluguel, 500).newlyPaid, []);
 
   // O que entrou enquanto a mescla estava no ar sobrevive à limpeza do que foi enviado.
-  const sent = pending;
+  const sent = sync.withNewlyPaid(pending, aluguel);
   const during = sync.withDeletedEntry(sent, "custom-manual-9", false, 400);
-  assert.deepEqual(sync.withoutSent(during, sent), { deletedEntryIds: ["custom-manual-9"], unpaid: [] });
+  assert.deepEqual(sync.withoutSent(during, sent), {
+    deletedEntryIds: ["custom-manual-9"],
+    unpaid: [],
+    newlyPaid: [],
+  });
+
+  // Pendente gravado no formato anterior (sem newlyPaid) é lido sem quebrar.
+  assert.deepEqual(sync.normalizePending({ deletedEntryIds: ["a"], unpaid: [] }), {
+    deletedEntryIds: ["a"],
+    unpaid: [],
+    newlyPaid: [],
+  });
+  assert.deepEqual(sync.normalizePending(null), sync.EMPTY_PENDING);
 
   const e = (id: string, businessId: LedgerEntry["businessId"], amount = 100): LedgerEntry => ({
     id, businessId, kind: "in", amount, date: "2026-11-10", description: "x", category: "Vendas",

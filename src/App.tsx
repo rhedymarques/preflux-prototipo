@@ -65,10 +65,11 @@ import {
   adoptMerged,
   hasPendingOps,
   sameCustomLedger,
+  normalizePending,
   withDeletedEntry,
+  withNewlyPaid,
   withUnpaid,
   withoutSent,
-  withoutUnpaid,
   type PendingLedgerOps,
 } from "./lib/ledgerSync";
 import { printExecutivePdfReport } from "./lib/report";
@@ -109,7 +110,7 @@ export default function App() {
     loadJSON<PaidRecord[]>("preflux-paid", []),
   );
   const [pendingOps, setPendingOps] = useState<PendingLedgerOps>(() =>
-    loadJSON<PendingLedgerOps>("preflux-ledger-pending", EMPTY_PENDING),
+    normalizePending(loadJSON<Partial<PendingLedgerOps> | null>("preflux-ledger-pending", null)),
   );
   const [cashOpenRequest, setCashOpenRequest] = useState(0);
   const [cashPreset, setCashPreset] = useState<EntryPreset>("entry");
@@ -409,7 +410,7 @@ export default function App() {
       { payableId: payable.id, businessId, paidDate: businessToday(business), markedAt: Date.now() },
     ];
     setPaid(nextPaid);
-    if (businessId === "custom") setPendingOps((prev) => withoutUnpaid(prev, payable.id));
+    if (businessId === "custom") setPendingOps((prev) => withNewlyPaid(prev, payable.id));
     showImpact(`${payable.description} paga · Previsão atualizada`, entries, nextPaid);
   };
 

@@ -16,7 +16,7 @@ import sqlite3
 import time
 import uuid
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Sequence
 
 from .calendar_br import current_reference_date
 
@@ -652,14 +652,20 @@ def merge_company_ledger(
     deleted_entry_ids: List[str],
     unpaid: List[Dict[str, Any]],
     db_path: Optional[str] = None,
+    newly_paid_ids: Optional[Sequence[str]] = None,
 ) -> Optional[Dict[str, Any]]:
     """
     Mescla o caixa manual enviado por um dispositivo com o que já está no servidor, em vez de
     substituir (dois aparelhos podem lançar ao mesmo tempo sem um apagar o outro):
     - lançamentos: união por id; um id excluído em qualquer aparelho fica registrado
       (`ledger_tombstones`) e nunca volta;
-    - baixas: por conta a pagar, vale a ação mais recente (`markedAt` da baixa contra o instante
-      em que ela foi desfeita).
+    - baixas: por conta a pagar, vale a ação que **o servidor recebeu por último**.
+
+    O desempate usa um carimbo do servidor, estritamente crescente por empresa, e não o relógio do
+    aparelho: um celular com a hora errada podia fazer uma ação antiga vencer uma nova. Com os
+    envios acontecendo menos de um segundo depois de cada ação, a ordem de chegada é a ordem real.
+    O efeito colateral conhecido é o aparelho que fica offline: ao sincronizar depois, a ação
+    guardada nele vence a de quem agiu enquanto isso.
     Lançamentos conciliados de importação (`reconciled_acquirer = 1`) não são tocados.
     """
     conn = get_connection(db_path)
@@ -671,7 +677,19 @@ def merge_company_ledger(
         conn.close()
         return None
     now_s = int(time.time())
-    now_ms = int(time.time() * 1000)
+    # Carimbo do servidor, estritamente crescente mesmo se o relógio da máquina voltar atrás.
+    highest = conn.execute(
+        """
+        SELECT MAX(v) AS v FROM (
+            SELECT MAX(marked_at) AS v FROM paid_records WHERE company_id = ?
+            UNION ALL
+            SELECT MAX(deleted_at) AS v FROM ledger_tombstones WHERE company_id = ? AND kind = 'paid'
+        )
+        """,
+        (company_id, company_id),
+    ).fetchone()["v"]
+    stamp = max(int(time.time() * 1000), int(highest or 0) + 1)
+    fresh_paid = {str(x) for x in (newly_paid_ids or ())}
     with conn:
         for entry_id in deleted_entry_ids:
             conn.execute(
@@ -684,7 +702,7 @@ def merge_company_ledger(
                 VALUES (?, 'entry', ?, ?)
                 ON CONFLICT(company_id, kind, item_id) DO NOTHING
                 """,
-                (company_id, entry_id, now_ms),
+                (company_id, entry_id, stamp),
             )
         dead_entries = {
             r["item_id"]
@@ -740,12 +758,10 @@ def merge_company_ledger(
                 int(tomb["deleted_at"]) if tomb else None,
             )
 
+        # Cada conta aparece em `unpaid` ou em `paid` neste pedido, nunca nos dois (o app anula o
+        # "desfazer" pendente quando a conta é marcada como paga de novo antes do envio).
         for u in unpaid:
             payable_id = str(u["payableId"])
-            at = int(u.get("at") or now_ms)
-            marked_at, _ = paid_state(payable_id)
-            if marked_at is not None and marked_at > at:
-                continue  # baixada de novo depois de desfeita (em outro aparelho): vale a baixa
             conn.execute(
                 "DELETE FROM paid_records WHERE company_id = ? AND payable_id = ?",
                 (company_id, payable_id),
@@ -757,16 +773,18 @@ def merge_company_ledger(
                 ON CONFLICT(company_id, kind, item_id) DO UPDATE SET
                     deleted_at = MAX(deleted_at, excluded.deleted_at)
                 """,
-                (company_id, payable_id, at),
+                (company_id, payable_id, stamp),
             )
         for p in paid:
             payable_id = str(p["payableId"])
-            marked = int(p.get("markedAt") or 0)
             marked_at, deleted_at = paid_state(payable_id)
-            if deleted_at is not None and deleted_at >= marked:
-                continue  # desfeita depois desta baixa
-            if marked_at is not None and marked_at > marked:
-                continue  # já há uma baixa mais recente
+            # Baixa já conhecida pelo servidor: nada muda (reenvio do mesmo estado a cada mescla).
+            if marked_at is not None:
+                continue
+            # Desfeita em outro aparelho depois de este ter enviado a baixa pela última vez:
+            # o reenvio não a ressuscita; só uma baixa feita agora (`newly_paid_ids`) volta a valer.
+            if deleted_at is not None and payable_id not in fresh_paid:
+                continue
             conn.execute(
                 """
                 INSERT INTO paid_records (company_id, payable_id, paid_date, marked_at)
@@ -774,8 +792,13 @@ def merge_company_ledger(
                 ON CONFLICT(company_id, payable_id) DO UPDATE SET
                     paid_date = excluded.paid_date, marked_at = excluded.marked_at
                 """,
-                (company_id, payable_id, str(p.get("paidDate"))[:10], marked),
+                (company_id, payable_id, str(p.get("paidDate"))[:10], stamp),
             )
+            if deleted_at is not None:
+                conn.execute(
+                    "DELETE FROM ledger_tombstones WHERE company_id = ? AND kind = 'paid' AND item_id = ?",
+                    (company_id, payable_id),
+                )
     conn.close()
     return get_company_state(company_id, user_id, db_path=db_path)
 

@@ -903,17 +903,28 @@ class TestPrefluxMvpBackend(unittest.TestCase):
         state = merge(entries=[entry(1, 150)])
         self.assertEqual([e["amount"] for e in state["entries"] if e["id"] == entry(1, 0)["id"]], [150.0])
 
-        # Baixas: vale a ação mais recente, venha de qual aparelho vier.
+        # Baixas: vale a ação que o servidor recebeu por último, e o relógio do aparelho é
+        # ignorado (um celular com a hora errada não decide mais o conflito).
         payable = "custom-aluguel-2026-11-05"
-        merge(paid=[{"payableId": payable, "paidDate": "2026-11-06", "markedAt": 1000}])
-        state = merge(unpaid=[{"payableId": payable, "at": 2000}])  # A desfaz depois
+        paid_item = {"payableId": payable, "paidDate": "2026-11-06", "markedAt": 10_000_000_000_000}
+        merge(paid=[paid_item], newly_paid_ids=[payable])
+        state = merge(unpaid=[{"payableId": payable, "at": 1}])  # A desfaz depois; "at" absurdo é ignorado
         self.assertEqual(state["paid"], [])
-        state = merge(paid=[{"payableId": payable, "paidDate": "2026-11-06", "markedAt": 1000}])  # B atrasado
-        self.assertEqual(state["paid"], [], "baixa antiga não volta depois de desfeita")
-        state = merge(paid=[{"payableId": payable, "paidDate": "2026-11-12", "markedAt": 3000}])  # nova baixa
-        self.assertEqual([(p["payableId"], p["paidDate"], p["markedAt"]) for p in state["paid"]], [(payable, "2026-11-12", 3000)])
-        state = merge(unpaid=[{"payableId": payable, "at": 2500}])  # "desfazer" antigo chegando tarde
-        self.assertEqual(len(state["paid"]), 1, "desfazer anterior à nova baixa não a apaga")
+        # B, desatualizado, reenvia a baixa a cada mescla: ela não ressuscita.
+        for _ in range(3):
+            state = merge(paid=[paid_item])
+        self.assertEqual(state["paid"], [], "reenvio do estado antigo não desfaz o 'desfazer'")
+        # Só uma baixa feita agora (newlyPaid) volta a valer, e limpa o registro de exclusão.
+        state = merge(paid=[{"payableId": payable, "paidDate": "2026-11-12"}], newly_paid_ids=[payable])
+        self.assertEqual([(p["payableId"], p["paidDate"]) for p in state["paid"]], [(payable, "2026-11-12")])
+        # Reenviar essa baixa conhecida não muda nada (nem o carimbo).
+        stamp = state["paid"][0]["markedAt"]
+        state = merge(paid=[{"payableId": payable, "paidDate": "2026-11-12"}])
+        self.assertEqual(state["paid"][0]["markedAt"], stamp)
+        # Carimbos são estritamente crescentes por empresa (não dependem do relógio do aparelho).
+        merge(unpaid=[{"payableId": payable}])
+        state = merge(paid=[{"payableId": payable, "paidDate": "2026-11-13"}], newly_paid_ids=[payable])
+        self.assertGreater(state["paid"][0]["markedAt"], stamp)
 
         # Isolamento: outra empresa não é afetada nem acessível.
         self.assertIsNone(merge_company_ledger(cid, "outro-usuario", [], [], [], [], db_path=self.tmp_db.name))

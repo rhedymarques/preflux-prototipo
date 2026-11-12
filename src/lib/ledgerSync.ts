@@ -8,12 +8,26 @@ import type { LedgerEntry, PaidRecord } from "./ledger";
 export interface PendingLedgerOps {
   deletedEntryIds: string[];
   unpaid: { payableId: string; at: number }[];
+  /**
+   * Contas marcadas como pagas aqui desde a última mescla. Só elas podem reverter um "desfazer"
+   * feito em outro aparelho; o reenvio do estado já conhecido não ressuscita nada.
+   */
+  newlyPaid: string[];
 }
 
-export const EMPTY_PENDING: PendingLedgerOps = { deletedEntryIds: [], unpaid: [] };
+export const EMPTY_PENDING: PendingLedgerOps = { deletedEntryIds: [], unpaid: [], newlyPaid: [] };
 
 export const hasPendingOps = (p: PendingLedgerOps) =>
-  p.deletedEntryIds.length > 0 || p.unpaid.length > 0;
+  p.deletedEntryIds.length > 0 || p.unpaid.length > 0 || p.newlyPaid.length > 0;
+
+/** Lê o pendente guardado, aceitando o formato anterior (sem `newlyPaid`). */
+export function normalizePending(raw: Partial<PendingLedgerOps> | null): PendingLedgerOps {
+  return {
+    deletedEntryIds: raw?.deletedEntryIds ?? [],
+    unpaid: raw?.unpaid ?? [],
+    newlyPaid: raw?.newlyPaid ?? [],
+  };
+}
 
 /** Registra a exclusão de um lançamento (e de uma eventual baixa dele). */
 export function withDeletedEntry(
@@ -22,11 +36,12 @@ export function withDeletedEntry(
   hadPaidRecord: boolean,
   at: number,
 ): PendingLedgerOps {
+  const base = hadPaidRecord ? withUnpaid(pending, entryId, at) : pending;
   return {
-    deletedEntryIds: pending.deletedEntryIds.includes(entryId)
-      ? pending.deletedEntryIds
-      : [...pending.deletedEntryIds, entryId],
-    unpaid: hadPaidRecord ? withUnpaid(pending, entryId, at).unpaid : pending.unpaid,
+    ...base,
+    deletedEntryIds: base.deletedEntryIds.includes(entryId)
+      ? base.deletedEntryIds
+      : [...base.deletedEntryIds, entryId],
   };
 }
 
@@ -35,14 +50,19 @@ export function withUnpaid(pending: PendingLedgerOps, payableId: string, at: num
   return {
     ...pending,
     unpaid: [...pending.unpaid.filter((u) => u.payableId !== payableId), { payableId, at }],
+    newlyPaid: pending.newlyPaid.filter((id) => id !== payableId),
   };
 }
 
-/** Uma nova baixa anula um "desfazer" ainda não enviado da mesma conta. */
-export function withoutUnpaid(pending: PendingLedgerOps, payableId: string): PendingLedgerOps {
-  return pending.unpaid.some((u) => u.payableId === payableId)
-    ? { ...pending, unpaid: pending.unpaid.filter((u) => u.payableId !== payableId) }
-    : pending;
+/** Marca uma conta como paga agora: anula um "desfazer" pendente e registra a baixa como nova. */
+export function withNewlyPaid(pending: PendingLedgerOps, payableId: string): PendingLedgerOps {
+  return {
+    ...pending,
+    unpaid: pending.unpaid.filter((u) => u.payableId !== payableId),
+    newlyPaid: pending.newlyPaid.includes(payableId)
+      ? pending.newlyPaid
+      : [...pending.newlyPaid, payableId],
+  };
 }
 
 /** Tira do pendente o que já foi enviado (preserva o que entrou enquanto a mescla estava no ar). */
@@ -52,6 +72,7 @@ export function withoutSent(pending: PendingLedgerOps, sent: PendingLedgerOps): 
     unpaid: pending.unpaid.filter(
       (u) => !sent.unpaid.some((s) => s.payableId === u.payableId && s.at === u.at),
     ),
+    newlyPaid: pending.newlyPaid.filter((id) => !sent.newlyPaid.includes(id)),
   };
 }
 
