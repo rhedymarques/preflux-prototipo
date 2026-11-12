@@ -1015,5 +1015,36 @@ class TestPrefluxMvpBackend(unittest.TestCase):
         self.assertIn("preflux", real["summary"]["30"])
 
 
+    def test_observed_statement_sets_flow_level(self) -> None:
+        """
+        Com extrato, o nível do fluxo vem do extrato: um histórico estável de +R$ 500/dia deve
+        gerar uma curva que sobe ~R$ 500/dia, não os ~R$ 89/dia das premissas do segmento.
+        Também protege contra o defeito antigo em que o cartão retido no fim de semana sumia
+        da previsão quando o modelo pesava nos dias úteis.
+        """
+        start = date(2026, 11, 11)
+        history = [
+            {"date": (start - timedelta(days=k)).isoformat(), "inflow": 1500.0, "outflow": 1000.0}
+            for k in range(1, 91)
+        ]
+        state = {
+            "name": "Nível", "segment": "Alimentação", "tenure": "Mais de 2 anos",
+            "initialBalance": 0.0, "monthlySales": 30000.0, "historyDays": 90, "bills": [],
+            "dailyHistory": history,
+        }
+        res = generate_mvp_forecast(state, base_date=start)
+        cal = res["model"]["levelCalibration"]
+        self.assertAlmostEqual(cal["observedNetPerDay"], 500.0, places=2)
+        self.assertEqual(cal["weight"], 1.0)
+        slope = (res["forecast"][59]["central"] - res["forecast"][0]["central"]) / 59
+        self.assertGreater(slope, 450.0)
+        self.assertLess(slope, 550.0)
+
+        # Pouco extrato (menos de 28 dias): sem calibração, valem as premissas.
+        few = generate_mvp_forecast(dict(state, dailyHistory=history[:20]), base_date=start)
+        self.assertEqual(few["model"]["levelCalibration"]["weight"], 0.0)
+        self.assertEqual(few["model"]["levelCalibration"]["shiftPerDay"], 0.0)
+
+
 if __name__ == "__main__":
     unittest.main()
