@@ -21,6 +21,7 @@ import {
 import { formatBRL, formatShortDate } from "./format";
 import { genericStatus, levelOf, summarize } from "./forecast";
 import { baseDailySales, resolveCostStructure, segmentPrior } from "./segmentPriors";
+import { observedPaymentMix, simulationFromMix } from "./paymentMix";
 
 export const SEGMENTS = [
   "Bar e restaurante",
@@ -482,6 +483,12 @@ export function buildCustomBusiness(
       from: imported.reduce((min, t) => (t.date < min ? t.date : min), today),
       count: imported.length,
     };
+    const mix = observedPaymentMix(imported, isSaleLine);
+    if (mix) {
+      business.paymentShares = mix.shares;
+      business.simulation = { ...business.simulation, ...simulationFromMix(mix.shares) };
+      data.importedPaymentMix = { coverage: mix.coverage, days: mix.days };
+    }
     const realSales = importedDailySales(imported, today);
     if (realSales) {
       data.dailySales = realSales;
