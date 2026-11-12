@@ -982,3 +982,70 @@ test("LGPD: planilha importada mascara CPF/CNPJ de terceiros nas linhas e nas co
   assert.match(texts, /\[DOC-OCULTO\]/);
   assert.match(texts, /\[CNPJ-OCULTO\]/);
 });
+
+test("Formas de pagamento medidas na planilha importada substituem as do segmento", async () => {
+  const { matchPaymentMethod, observedPaymentMix, simulationFromMix, MIX_MIN_COVERAGE } =
+    await import("../src/lib/paymentMix.ts");
+  const { paymentTerms } = await import("../src/lib/receivables.ts");
+
+  assert.equal(matchPaymentMethod("PIX"), "Pix");
+  assert.equal(matchPaymentMethod("Cartão de Crédito 3x"), "Crédito parcelado");
+  assert.equal(matchPaymentMethod("credito a vista"), "Crédito à vista");
+  assert.equal(matchPaymentMethod("Cartão de débito"), "Débito");
+  assert.equal(matchPaymentMethod("Dinheiro / espécie"), "Dinheiro");
+  assert.equal(matchPaymentMethod("iFood"), "Delivery (app)");
+  // "Cartão" sem dizer qual fica de fora: débito e crédito têm prazos muito diferentes.
+  assert.equal(matchPaymentMethod("Cartão"), null);
+  assert.equal(matchPaymentMethod(""), null);
+
+  const line = (date: string, amount: number, payment: string, origin: "planilha" | "extrato" = "planilha") => ({
+    id: `${date}-${payment}`, date, description: "Venda", category: "Vendas", payment, amount, origin,
+  });
+  const days = ["01", "02", "03", "04", "05", "06", "07"].map((d) => `2026-11-${d}`);
+  const rows = [
+    ...days.map((d) => line(d, 600, "Pix")),
+    ...days.map((d) => line(d, 300, "Crédito 2x")),
+    ...days.map((d) => line(d, 100, "Dinheiro")),
+    line("2026-11-03", 5000, "Pix", "extrato"), // recebimento do banco: fora da conta
+  ];
+  const mix = observedPaymentMix(rows, () => true)!;
+  assert.ok(mix);
+  assert.deepEqual(mix.shares, { Pix: 0.6, "Crédito parcelado": 0.3, Dinheiro: 0.1 });
+  assert.equal(mix.coverage, 1);
+  assert.equal(mix.days, 7);
+
+  // Os termos exibidos passam a usar as participações medidas (e só as formas que existem).
+  const sim = { monthlySales: 30000, pixShare: 0.2, cardFee: 0.034, pixElasticity: 3, installmentShare: 0.1, currentMaxInstallments: 3 as const, lossPerInstallmentRemoved: 0.1, margin: 0.4 };
+  const terms = paymentTerms("cafe", sim, mix.shares);
+  assert.deepEqual(terms.map((t) => [t.method, t.share]), [["Pix", 0.6], ["Dinheiro", 0.1], ["Crédito parcelado", 0.3]]);
+  assert.notDeepEqual(paymentTerms("cafe", sim).map((t) => t.share), terms.map((t) => t.share));
+
+  // Simulador do Pix: pode migrar crédito + dinheiro (40%), e desse grupo 75% é crédito.
+  const fromMix = simulationFromMix(mix.shares);
+  assert.equal(fromMix.pixShare, 0.6);
+  assert.equal(fromMix.installmentShare, 0.3);
+  assert.ok(Math.abs(fromMix.migratablePool - 0.4) < 1e-9);
+  assert.ok(Math.abs(fromMix.creditPortion - 0.75) < 1e-9);
+
+  // Dados fracos mantêm a estimativa do segmento: poucos dias, ou forma de pagamento ilegível.
+  assert.equal(observedPaymentMix(rows.filter((r) => r.date <= "2026-11-04"), () => true), null);
+  const vague = days.flatMap((d) => [line(d, 900, "Cartão"), line(d, 100, "Pix")]);
+  assert.equal(observedPaymentMix(vague, () => true), null, `cobertura abaixo de ${MIX_MIN_COVERAGE}`);
+  assert.equal(observedPaymentMix([], () => true), null);
+
+  // No negócio personalizado, a planilha alimenta a tela e o simulador.
+  const profile = {
+    name: "Mix", segment: "Alimentação" as const, tenure: "Mais de 2 anos" as const,
+    source: "file" as const, bills: [], initialBalance: 5000, monthlySales: 30000,
+    importedTransactions: rows,
+  };
+  const { business, data } = buildCustomBusiness(profile, null, "2026-11-08");
+  assert.deepEqual(business.paymentShares, mix.shares);
+  assert.deepEqual(data.importedPaymentMix, { coverage: 1, days: 7 });
+  assert.equal(business.simulation.pixShare, 0.6);
+  assert.ok(Math.abs((business.simulation.migratablePool ?? 0) - 0.4) < 1e-9);
+  // Sem planilha, tudo segue as premissas do segmento.
+  const plain = buildCustomBusiness({ ...profile, importedTransactions: [] }, null, "2026-11-08");
+  assert.equal(plain.business.paymentShares, undefined);
+  assert.equal(plain.data.importedPaymentMix, undefined);
+});

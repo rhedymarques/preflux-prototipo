@@ -21,8 +21,13 @@ const DEBIT_FEE = 0.014;
 const INSTALLMENT_EXTRA_FEE = 0.012;
 
 /** Regras de recebimento do motor do Preflux: prazo e taxa de cada forma de pagamento. */
-export function paymentTerms(templateId: BaseBusinessId, sim: SimulationParams): PaymentTerm[] {
-  const profile = paymentProfiles[templateId];
+export function paymentTerms(
+  templateId: BaseBusinessId,
+  sim: SimulationParams,
+  /** Participações medidas na planilha importada; sem elas, vale o perfil do segmento. */
+  observedShares?: Partial<Record<PaymentMethod, number>>,
+): PaymentTerm[] {
+  const profile = observedShares ?? paymentProfiles[templateId];
   const plan = deliveryPlans[templateId];
   const terms: PaymentTerm[] = [];
   const add = (method: PaymentMethod, term: Omit<PaymentTerm, "method" | "share">) => {

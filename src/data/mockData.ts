@@ -107,6 +107,8 @@ export interface Business {
   promotion: Promotion;
   supplierLabel: string;
   simulation: SimulationParams;
+  /** Participação por forma de pagamento medida na planilha; ausente = estimativa do segmento. */
+  paymentShares?: Partial<Record<PaymentMethod, number>>;
   forecast: ForecastPoint[];
   /** Presente quando a curva veio do motor do servidor (Walk-Forward + Monte Carlo). */
   forecastSource?: ForecastSource;
@@ -182,6 +184,11 @@ export interface OperationalData {
    * simulação. `from` é o primeiro dia coberto; antes dele não há comparação possível.
    */
   importedSales?: { from: string; days: number };
+  /**
+   * Presente quando as participações por forma de pagamento foram medidas na planilha importada,
+   * em vez de estimadas pelo segmento.
+   */
+  importedPaymentMix?: { coverage: number; days: number };
 }
 
 // ---------------------------------------------------------------------------

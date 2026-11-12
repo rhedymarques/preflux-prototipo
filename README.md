@@ -30,7 +30,7 @@ Protótipo acadêmico de alta fidelidade (**UFSCar Labs · Inovathon**) da **Pre
    - **Limite de Parcelas no Cartão (1× a 6×)**: compara o ganho de liquidez em D+30 contra a elasticidade de perda de vendas.
 
 5. **Vendas, Recebíveis e Caixa Diário Integrados**:
-   - **Vendas**: gráfico diário interativo (1, 7 e 30 dias), divisão por meio de pagamento (*Pix*, *Dinheiro*, *Débito*, *Crédito à vista*, *Crédito parcelado* e *Delivery app* com planos `D+7` semanal ou `D+30` mensal) e produtos mais vendidos escalados pelo período.
+   - **Vendas**: gráfico diário interativo (1, 7 e 30 dias; com planilha importada, vendas e formas de pagamento reais em vez de estimativas do segmento), divisão por meio de pagamento (*Pix*, *Dinheiro*, *Débito*, *Crédito à vista*, *Crédito parcelado* e *Delivery app* com planos `D+7` semanal ou `D+30` mensal) e produtos mais vendidos escalados pelo período.
    - **Caixa diário**: lançamento de entradas e saídas (incluindo *Delivery (app)* e *Crédito parcelado*), filtro por tipo (*Todos*, *Entradas*, *Saídas*), baixa e estorno de contas a pagar e exclusão de lançamentos manuais — atualizando instantaneamente o saldo e a curva de previsão de 60 dias.
 
 6. **Perfil, Conexões e Privacidade**:
@@ -96,7 +96,7 @@ Todos os comandos abaixo foram verificados e devem rodar com código `0`:
 # Verificar tipagem TypeScript
 pnpm typecheck
 
-# Executar testes automatizados do frontend, motor, Relatório Executivo PDF, atalhos, curva do servidor, premissas compartilhadas, calendário bancário e data real (28 testes)
+# Executar testes automatizados do frontend, motor, Relatório Executivo PDF, atalhos, curva do servidor, premissas compartilhadas, calendário bancário e data real (29 testes)
 pnpm test
 
 # Executar testes automatizados do backend FastAPI (23 suítes: nível do fluxo pelo extrato, relatório de premissas, exclusão completa da conta, backtest sem vazamento do futuro, proteção do login e configuração de produção, mescla do caixa entre dois aparelhos, margem informada pelo lojista, paridade do motor e do caixa com o app, calendário para qualquer ano, importação de extrato, data do cliente validada, premissas de custo compartilhadas com o frontend, FEBRABAN, OFX, Auth RLS, Walk-Forward + Monte Carlo 2000, LLM Zero-PII/Guardrails, Alertas WhatsApp e Aferição D+15)

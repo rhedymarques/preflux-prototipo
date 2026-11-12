@@ -1,6 +1,6 @@
 # Handoff Técnico Completo — `preflux-prototipo`
 
-> **Última atualização:** Seção 3.14 — nível do fluxo calibrado pelo extrato (e defeito da mistura com o modelo), relatório de premissas, login por e-mail e exclusão completa de dados.
+> **Última atualização:** Seção 3.15 — mescla do caixa sem depender do relógio do aparelho e sem recalcular a previsão, e formas de pagamento medidas na planilha importada.
 > **Instrução para o próximo agente:** Leia este documento junto com [`AGENTS.md`](AGENTS.md), [`README.md`](README.md) e [`GUIA_DO_GRUPO.md`](GUIA_DO_GRUPO.md) antes de modificar o código.
 
 ---
@@ -286,6 +286,21 @@ Trabalho feito sem o dono do produto presente; nada foi mesclado na `main`.
    - Planilhas `.csv` passam a mascarar CPF e CNPJ de terceiros nas linhas e nas contas, como o `.ofx` já fazia (`sanitizeLgpdDescription` movida para `src/lib/lgpd.ts`).
    - Testes: `test_delete_account_removes_everything` e "LGPD: planilha importada mascara CPF/CNPJ". Em navegador: após apagar, o token antigo recebe 401 e não sobra sessão nem perfil no navegador.
 
+### 3.15. Mescla sem Depender do Relógio, Mescla sem Recalcular a Previsão e Formas de Pagamento Medidas
+Fecha as pendências de código da seção 3.14. As que sobraram dependem de dados do piloto (ver seção 5).
+
+1. **Desempate da mescla pelo servidor (`merge_company_ledger`, `ledgerSync.ts`)**:
+   - Antes, "pagar" × "desfazer" era decidido por `markedAt`/`at` vindos do relógio do aparelho: um celular com a hora errada fazia uma ação antiga vencer uma nova. Agora o servidor carimba cada ação ao receber, com um valor estritamente crescente por empresa (`max(agora, maior carimbo + 1)`), imune também a um relógio do servidor que volte atrás. Os campos antigos continuam aceitos e são ignorados.
+   - Como o app reenvia o caixa inteiro a cada mescla, era preciso distinguir "baixa feita agora" de "reenvio do estado conhecido" — senão o reenvio ressuscitaria o que outro aparelho desfez. `PendingLedgerOps.newlyPaid` guarda as baixas feitas neste aparelho desde a última mescla, e só elas revertem um "desfazer" (limpando o registro de exclusão). `normalizePending` lê o formato anterior sem quebrar.
+   - **Trade-off assumido**: um aparelho offline que sincroniza depois vence quem agiu enquanto isso. Com os envios acontecendo menos de um segundo após cada ação, a ordem de chegada é a ordem real.
+   - Verificado em navegador com dois aparelhos, um deles com o relógio 3 dias atrasado: ele desfaz a baixa e a ação vale; a baixa seguinte do outro aparelho também.
+2. **A mescla não recalcula mais a previsão**: `POST /api/ledger/merge` só devolve `mvpForecast` com `?forecast=include`. O app aplica o caixa mesclado sobre a curva-base que já tem e nunca usava esse campo, mas o servidor gastava ~0,4 s de CPU por mescla — e a mescla roda a cada alteração do caixa, a cada minuto e em todos os aparelhos abertos. Confirmado em navegador: 34 mesclas, nenhuma com previsão.
+3. **Formas de pagamento medidas na planilha (`src/lib/paymentMix.ts`)**:
+   - `observedPaymentMix` lê a forma de pagamento das linhas de venda importadas (texto livre: "Crédito 3x", "cartao de debito", "iFood"…). Exige 7+ dias e 80%+ do valor com forma reconhecida; abaixo disso mantém a estimativa do segmento. "Cartão" sem dizer qual **não** é classificado, porque débito e crédito têm prazos muito diferentes. Entradas de extrato bancário ficam de fora.
+   - As participações medidas alimentam "Como seus clientes pagam", "Venda não é saldo na hora" (`paymentTerms` recebe `observedShares`) e os parâmetros do simulador de desconto no Pix (`simulationFromMix`), para a tela não ter duas verdades.
+   - O cartão diz de onde vieram os números: "Medido na sua planilha: N dias, com a forma de pagamento reconhecida em X% do valor" ou "Participações típicas do segmento. Importe uma planilha…".
+   - Verificado em navegador: antes da importação, Pix 40% (segmento); depois, Pix 43% medido em 14 dias com 100% de cobertura, e "vender hoje não é receber hoje" muda de R$ 1.617 para R$ 853.
+
 ---
 
 ## 4. Como Visualizar e Verificar o Projeto
@@ -300,7 +315,7 @@ Todos os comandos abaixo devem passar com código de saída `0`:
 
 ```bash
 pnpm typecheck      # Verifica tipos TypeScript (tsc --noEmit)
-pnpm test           # Executa os 28 testes automatizados do frontend/motor/PDF/atalhos/paridade com o servidor/calendário/importação/mescla/LGPD (tests/engine.test.ts)
+pnpm test           # Executa os 29 testes automatizados do frontend/motor/PDF/atalhos/paridade com o servidor/calendário/importação/mescla/LGPD/formas de pagamento (tests/engine.test.ts)
 pnpm test:api       # Executa os 23 testes automatizados do backend FastAPI (backend/tests/test_mvp_backend.py)
 pnpm build          # Compila o bundle de produção em dist/ via Vite 8 (base: './')
 pnpm backtest --file extrato.ofx --segment "Bar e restaurante"   # Mede o acerto com dados reais (seção 3.13)
@@ -311,12 +326,13 @@ pnpm build:single   # Executa vite build + scripts/build-single.mjs gerando pref
 
 ## 5. O Que Continua Pendente / Próximos Passos (Fase 5 — Operação Externa e Piloto)
 
-0. **Pendências em aberto (o que a seção 3.14 não resolveu)**:
-   - **Medir o acerto com dados reais** continua sendo a pendência principal: rodar `pnpm backtest` com extratos reais anonimizados de vários negócios do piloto e publicar o resultado. Nos cenários gerados, a Preflux tende a ganhar da média de 28 dias em 7 e 15 dias e a perder em 30 (ver 3.14); se isso se confirmar com dados reais, o horizonte de 30–60 dias não deve ser vendido como diferencial.
-   - **Recalibrar `shared/segment_priors.json`** com o relatório de premissas do backtest (seção 3.14), juntando vários negócios do mesmo segmento. Um negócio só não recalibra um segmento.
-   - **Dados no navegador sem criptografia** (`localStorage`). Agora há exclusão completa e mascaramento de CPF/CNPJ nas linhas importadas; criptografia local não foi feita (sem uma senha do usuário, a chave ficaria no mesmo navegador e protegeria pouco).
-   - **Aba Vendas**: formas de pagamento e produtos seguem estimados; extrato bancário não alimenta a aba.
-   - **Mescla do caixa**: desempate entre "pagar" e "desfazer" depende do relógio de cada aparelho; cada mescla recalcula a previsão completa no servidor.
+0. **Pendências em aberto (o que a seção 3.15 não resolveu)**:
+   - **Medir o acerto com dados reais** é a única pendência que importa para o pitch: rodar `pnpm backtest` com extratos reais anonimizados de vários negócios do piloto e publicar o resultado. Nos cenários gerados a Preflux ganha da média de 28 dias em 7 e 15 dias e perde em 30; se isso se confirmar, o argumento defensável é o curto prazo, não o horizonte de 60 dias. **Depende de dados que só o piloto traz — não há mais o que fazer em código aqui.**
+   - **Recalibrar `shared/segment_priors.json`** com o relatório de premissas do backtest, juntando vários negócios do mesmo segmento. Também depende do piloto.
+   - **Produtos mais vendidos** (aba Vendas) continuam estimados: nem extrato nem planilha de caixa trazem itens vendidos; viria de integração com a maquininha ou o PDV.
+   - **Extrato bancário (.OFX) não alimenta a aba Vendas**: as entradas do banco são recebimentos (liquidação de maquininha, transferências), não a venda do dia nem a forma como o cliente pagou.
+   - **Dados no navegador sem criptografia** (`localStorage`). Há exclusão completa e mascaramento de CPF/CNPJ; criptografia local não foi feita porque, sem uma senha do usuário, a chave ficaria no mesmo navegador.
+   - **Mescla do caixa**: um aparelho que fica offline e sincroniza depois faz a ação guardada nele vencer a de quem agiu enquanto isso (trade-off assumido na seção 3.15).
    - Os 4 negócios de demonstração continuam 100% sintéticos locais, em 15/09/2026, e não passam pelo backend.
 
 1. **Configuração de Chaves Reais de Produção (Infraestrutura Externa)**:

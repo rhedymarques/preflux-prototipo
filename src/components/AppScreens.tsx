@@ -400,8 +400,8 @@ export function SalesScreen({
   const variation = pct(total, previousTotal);
   const maxSale = Math.max(...sales.map((d) => d.total), 1);
   const terms = useMemo(
-    () => paymentTerms(business.templateId, business.simulation),
-    [business.templateId, business.simulation],
+    () => paymentTerms(business.templateId, business.simulation, business.paymentShares),
+    [business.templateId, business.simulation, business.paymentShares],
   );
   const pending = useMemo(() => pendingFromWeek(data.dailySales, terms), [data.dailySales, terms]);
   const inspectedDay = activeBar !== null ? sales[activeBar] : sales.at(-1);
@@ -605,6 +605,11 @@ export function SalesScreen({
           <Card labelledBy="pagamentos-title">
             <Eyebrow>Por forma de pagamento</Eyebrow>
             <SectionTitle id="pagamentos-title">Como seus clientes pagam</SectionTitle>
+            <p className="mt-1.5 text-[11px] leading-snug text-muted">
+              {data.importedPaymentMix
+                ? `Medido na sua planilha: ${data.importedPaymentMix.days} dias, com a forma de pagamento reconhecida em ${Math.round(data.importedPaymentMix.coverage * 100)}% do valor. Prazos e taxas seguem os praticados no mercado.`
+                : "Participações típicas do segmento. Importe uma planilha com a coluna de forma de pagamento para usar as suas."}
+            </p>
             <ul className="mt-4 space-y-3.5">
               {terms.map((t) => (
                 <li key={t.method}>
