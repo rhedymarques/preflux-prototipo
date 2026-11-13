@@ -301,6 +301,19 @@ Fecha as pendências de código da seção 3.14. As que sobraram dependem de dad
    - O cartão diz de onde vieram os números: "Medido na sua planilha: N dias, com a forma de pagamento reconhecida em X% do valor" ou "Participações típicas do segmento. Importe uma planilha…".
    - Verificado em navegador: antes da importação, Pix 40% (segmento); depois, Pix 43% medido em 14 dias com 100% de cobertura, e "vender hoje não é receber hoje" muda de R$ 1.617 para R$ 853.
 
+
+### 3.16. Varredura de Bugs (QA Completo em Navegador e na API)
+Teste de ponta a ponta com Playwright em todas as telas e na API. Os quatro negócios de exemplo e um negócio próprio foram testados em 1366, 1920 e 1024 px, iPhone 13, tablet 768 e na moldura de celular. O roteiro passou por assistente, lançamentos de todas as formas de pagamento, contas futuras, pagar/desfazer/excluir, filtros, busca, período, Perfil, CSV, OFX, PDF, login e sincronização. A cada tela o roteiro procurou erros/avisos do React, textos "NaN/undefined/Infinity", rolagem horizontal e botões aninhados. Achados e correções:
+
+1. **Botão dentro de botão em "Opções para comparar" (`PrefluxHome.tsx`)**: o cartão inteiro era um `<button>` com o botão "Ver" dentro (HTML inválido, aviso do React, e o leitor de tela anunciava tudo junto). Agora o cartão é um `<div>`: o título é o botão principal, esticado sobre o cartão com `after:absolute after:inset-0`, e "Ver" fica por cima (`relative z-10`). Clique, foco e ordem de Tab conferidos.
+2. **Saldo negativo virava positivo (`format.ts`, `Onboarding.tsx`, `ProfileScreen.tsx`)**: o campo de saldo do assistente apagava o sinal de menos, e salvar *qualquer* edição do Perfil (até só o nome) trocava -R$ 2.500 por +R$ 2.500. Para quem está no cheque especial, o público principal, a previsão mostrava folga onde havia aperto. Novo `parseSignedBRL` aceita "-", "−" e "(…)". `parseBRL` continua sem sinal para vendas, contas e lançamentos.
+3. **Aviso de impacto sem informação (`App.tsx` `showImpact`)**: um lançamento no crédito (D+30) mostrava "Menor saldo previsto: R$ X → R$ X", com os dois valores iguais. Agora o aviso mostra o primeiro número que mudou: menor saldo, depois saldo de hoje, depois saldo no fim do horizonte. Se nada mudar, diz "Fora do horizonte de 60 dias".
+4. **API aceitava dados impossíveis, e uma data inválida derrubava o app (`backend/app.py`, `apiClient.ts`)**: antes eram aceitos faturamento negativo, conta no dia 0 ou 40, `balanceDate: "ontem"`, segmento inexistente, percentual comprometido de 500%, parcelas 0 ou 1000 e lançamento com `date: "abc"`. Esse último, ao voltar na sincronização, quebrava a tela com `RangeError: Invalid time value`. Agora o pydantic recusa esses valores com 422: limites de valor (até R$ 10 bi), dia 1–31, segmento/tempo/regime em listas fechadas, datas AAAA-MM-DD reais, tamanhos máximos de texto, até 50 contas e 1–24 parcelas. Saldo negativo continua aceito. No app, `isISODate` descarta lançamentos e baixas com data inválida em vez de quebrar.
+
+Verificado: roteiros de navegador sem problemas após as correções. Um roteiro de login confirmou no servidor o saldo -1.234,56, a margem 41,5%, "contas = todas as despesas" e os totais do OFX, sem nenhuma requisição recusada. A API de QA devolve 422 em todos os casos inválidos e nunca 500. `preflux_app.html` abre por `file://` sem erros. Testes novos: `parseSignedBRL`, datas inválidas na sincronização e validação dos modelos da API, incluindo payloads válidos do app.
+
+Não eram bugs (registrado para o próximo agente não repetir): o PDF abre por um iframe de impressão, não em nova aba; as grades de 3 colunas dentro da moldura de celular são intencionais (cartões pequenos).
+
 ---
 
 ## 4. Como Visualizar e Verificar o Projeto
@@ -315,8 +328,8 @@ Todos os comandos abaixo devem passar com código de saída `0`:
 
 ```bash
 pnpm typecheck      # Verifica tipos TypeScript (tsc --noEmit)
-pnpm test           # Executa os 29 testes automatizados do frontend/motor/PDF/atalhos/paridade com o servidor/calendário/importação/mescla/LGPD/formas de pagamento (tests/engine.test.ts)
-pnpm test:api       # Executa os 23 testes automatizados do backend FastAPI (backend/tests/test_mvp_backend.py)
+pnpm test           # Executa os 31 testes automatizados do frontend/motor/PDF/atalhos/paridade com o servidor/calendário/importação/mescla/LGPD/formas de pagamento/saldo negativo/datas inválidas (tests/engine.test.ts)
+pnpm test:api       # Executa os 24 testes automatizados do backend FastAPI (backend/tests/test_mvp_backend.py)
 pnpm build          # Compila o bundle de produção em dist/ via Vite 8 (base: './')
 pnpm backtest --file extrato.ofx --segment "Bar e restaurante"   # Mede o acerto com dados reais (seção 3.13)
 pnpm build:single   # Executa vite build + scripts/build-single.mjs gerando preflux_app.html

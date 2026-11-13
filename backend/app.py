@@ -18,11 +18,11 @@ import time
 from email.message import EmailMessage
 from datetime import date
 import uuid
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Literal, Optional
 
 from fastapi import Depends, FastAPI, Header, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from .alerts import _default_whatsapp_transport, measure_d15_action_outcomes, run_morning_whatsapp_digest
 from .calendar_br import build_regime_bills, current_reference_date
@@ -43,7 +43,7 @@ from .db import (
     upsert_history_daily,
     verify_otp_and_create_session,
 )
-from .engine import generate_mvp_forecast
+from .engine import SEGMENT_PRIORS, generate_mvp_forecast
 from .parsers import parse_csv_backend, parse_ofx
 
 
@@ -124,38 +124,77 @@ class AuthVerifyRequest(BaseModel):
     businessName: Optional[str] = "Meu Negócio"
 
 
+MAX_MONEY = 1e10  # R$ 10 bilhões: acima disso é erro de digitação, não um pequeno negócio
+TENURES = ("Menos de 6 meses", "De 6 meses a 2 anos", "Mais de 2 anos")
+
+
+def _iso_date_or_none(value: Optional[str]) -> Optional[str]:
+    """Aceita só datas reais no formato AAAA-MM-DD. Antes, "abc" era guardado e, ao voltar para o
+    app na sincronização, derrubava a tela com `RangeError: Invalid time value`."""
+    if value is None:
+        return None
+    try:
+        return date.fromisoformat(str(value)[:10]).isoformat() if len(str(value)) == 10 else _bad_date(value)
+    except ValueError:
+        return _bad_date(value)
+
+
+def _bad_date(value: Any) -> str:
+    raise ValueError(f"Data inválida: {value!r}. Use AAAA-MM-DD.")
+
+
 class BillInput(BaseModel):
-    id: Optional[str] = None
-    label: str
-    amount: float
-    day: int = 10
-    category: Optional[str] = "Fixo"
+    id: Optional[str] = Field(default=None, max_length=80)
+    label: str = Field(max_length=120)
+    amount: float = Field(ge=0, le=MAX_MONEY)
+    day: int = Field(default=10, ge=1, le=31)
+    category: Optional[str] = Field(default="Fixo", max_length=60)
 
 
 class DailyHistoryInput(BaseModel):
     """Total de um dia do extrato importado no app (as linhas do extrato não são enviadas)."""
 
     date: str
-    inflow: float = 0.0
-    outflow: float = 0.0
+    inflow: float = Field(default=0.0, ge=0, le=MAX_MONEY)
+    outflow: float = Field(default=0.0, ge=0, le=MAX_MONEY)
 
 
 class CompanyProfileUpdate(BaseModel):
-    name: Optional[str] = None
-    cnpj: Optional[str] = None
+    name: Optional[str] = Field(default=None, max_length=120)
+    cnpj: Optional[str] = Field(default=None, max_length=20)
     segment: Optional[str] = None
-    taxRegime: Optional[str] = None
+    taxRegime: Optional[Literal["MEI", "Simples Nacional"]] = None
     tenure: Optional[str] = None
-    initialBalance: Optional[float] = None
-    monthlySales: Optional[float] = None
-    source: Optional[str] = None
-    encumberedReceivablesPct: Optional[float] = None
-    historyDays: Optional[int] = None
+    # O saldo pode ser negativo (cheque especial); faturamento e percentuais não.
+    initialBalance: Optional[float] = Field(default=None, ge=-MAX_MONEY, le=MAX_MONEY)
+    monthlySales: Optional[float] = Field(default=None, ge=0, le=MAX_MONEY)
+    source: Optional[str] = Field(default=None, max_length=20)
+    encumberedReceivablesPct: Optional[float] = Field(default=None, ge=0, le=100)
+    historyDays: Optional[int] = Field(default=None, ge=0, le=3650)
     balanceDate: Optional[str] = None
     grossMarginPct: Optional[float] = Field(default=None, ge=0, le=100)
     fixedCostsComplete: Optional[bool] = None
     dailyHistory: Optional[List["DailyHistoryInput"]] = Field(default=None, max_length=400)
-    bills: Optional[List[BillInput]] = None
+    bills: Optional[List[BillInput]] = Field(default=None, max_length=50)
+
+    @field_validator("segment")
+    @classmethod
+    def _known_segment(cls, v: Optional[str]) -> Optional[str]:
+        if v is not None and v not in SEGMENT_PRIORS:
+            raise ValueError(f"Segmento desconhecido. Opções: {', '.join(SEGMENT_PRIORS)}.")
+        return v
+
+    @field_validator("tenure")
+    @classmethod
+    def _known_tenure(cls, v: Optional[str]) -> Optional[str]:
+        if v is not None and v not in TENURES:
+            raise ValueError(f"Tempo de operação desconhecido. Opções: {', '.join(TENURES)}.")
+        return v
+
+    @field_validator("balanceDate")
+    @classmethod
+    def _balance_date(cls, v: Optional[str]) -> Optional[str]:
+        return _iso_date_or_none(v)
 
 
 class FileImportRequest(BaseModel):
@@ -165,16 +204,21 @@ class FileImportRequest(BaseModel):
 
 
 class LedgerEntryCreate(BaseModel):
-    id: Optional[str] = None
-    kind: str  # 'in' | 'out'
+    id: Optional[str] = Field(default=None, max_length=80)
+    kind: Literal["in", "out"]
     amount: float
-    method: str
-    description: str
-    category: str = "Geral"
+    method: str = Field(max_length=40)
+    description: str = Field(max_length=200)
+    category: str = Field(default="Geral", max_length=60)
     date: Optional[str] = None  # ausente = data corrente do servidor
     future: bool = False
     dueDate: Optional[str] = None
-    installments: int = 1
+    installments: int = Field(default=1, ge=1, le=24)
+
+    @field_validator("date", "dueDate")
+    @classmethod
+    def _iso(cls, v: Optional[str]) -> Optional[str]:
+        return _iso_date_or_none(v)
 
 
 class PaidRecordCreate(BaseModel):

@@ -576,13 +576,11 @@ export function PrefluxHome({
                 const isProjected = activeOptionOverlays.includes(id);
                 return (
                   <li key={id}>
-                    <button
-                      type="button"
-                      onClick={() => onOpenOption(id)}
-                      aria-label={`${content.title}. ${rec ? "Opção indicada." : blocked ? "Não indicada neste momento." : "Não indicada."} Efeito estimado ${
-                        opt.effect ? formatSignedBRL(opt.effect) : "sem mudança"
-                      }. Ver detalhes.`}
-                      className={`group w-full rounded-2xl border p-3.5 text-left transition ${
+                    {/* Cartão clicável sem botão aninhado: o botão do título cobre o cartão com um
+                        pseudo-elemento e o "+ Projetar" fica por cima (z-10). Antes, o cartão inteiro
+                        era um <button> com outro <button> dentro (HTML inválido). */}
+                    <div
+                      className={`group relative w-full rounded-2xl border p-3.5 text-left transition focus-within:ring-2 focus-within:ring-primary/60 ${
                         isProjected
                           ? "border-accent/60 bg-accent-soft/30 shadow-card ring-1 ring-accent/30"
                           : rec
@@ -604,11 +602,16 @@ export function PrefluxHome({
                         </span>
                         <div className="min-w-0 flex-1">
                           <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                            <span
-                              className={`text-sm font-semibold leading-snug ${rec || isProjected ? "text-ink" : "text-ink/80"}`}
+                            <button
+                              type="button"
+                              onClick={() => onOpenOption(id)}
+                              aria-label={`${content.title}. ${rec ? "Opção indicada." : blocked ? "Não indicada neste momento." : "Não indicada."} Efeito estimado ${
+                                opt.effect ? formatSignedBRL(opt.effect) : "sem mudança"
+                              }. Ver detalhes.`}
+                              className={`text-left text-sm font-semibold leading-snug outline-none after:absolute after:inset-0 after:rounded-2xl after:content-[''] ${rec || isProjected ? "text-ink" : "text-ink/80"}`}
                             >
                               {content.title}
-                            </span>
+                            </button>
                             {rec && (
                               <span className="rounded-full bg-surface-3 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-primary">
                                 Indicada
@@ -632,11 +635,8 @@ export function PrefluxHome({
                             {opt.effect !== 0 && (
                               <button
                                 type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  onToggleOptionOverlay?.(id);
-                                }}
-                                className={`rounded-full px-2 py-0.5 text-[10px] font-bold transition ${
+                                onClick={() => onToggleOptionOverlay?.(id)}
+                                className={`relative z-10 rounded-full px-2 py-0.5 text-[10px] font-bold transition ${
                                   isProjected
                                     ? "bg-accent text-white shadow-sm"
                                     : "border border-line bg-white text-muted hover:border-primary hover:text-primary"
@@ -650,7 +650,10 @@ export function PrefluxHome({
                                 {isProjected ? "✓ No gráfico" : "+ Projetar"}
                               </button>
                             )}
-                            <span className="inline-flex min-h-6 items-center gap-0.5 text-xs font-semibold text-primary group-hover:underline">
+                            <span
+                              aria-hidden
+                              className="inline-flex min-h-6 items-center gap-0.5 text-xs font-semibold text-primary group-hover:underline"
+                            >
                               Ver <ChevronRight aria-hidden className="size-3.5" />
                             </span>
                           </div>
@@ -662,7 +665,7 @@ export function PrefluxHome({
                           {blocked ? business.promotion.blockedReason : opt.why}
                         </p>
                       )}
-                    </button>
+                    </div>
                   </li>
                 );
               })}

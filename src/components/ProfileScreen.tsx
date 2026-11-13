@@ -30,7 +30,7 @@ import {
   segmentDefaults,
   type CustomProfile,
 } from "../lib/customBusiness";
-import { formatBRL, parseBRL } from "../lib/format";
+import { formatBRL, parseBRL, parseSignedBRL } from "../lib/format";
 import { segmentPrior } from "../lib/segmentPriors";
 import { printExecutivePdfReport } from "../lib/report";
 import { Card, Eyebrow, SectionTitle, SyntheticFooter } from "./ui";
@@ -216,7 +216,8 @@ export function ProfileScreen({
   const handleSaveEdit = (event: FormEvent) => {
     event.preventDefault();
     const defaults = segmentDefaults(editSegment);
-    const parsedBal = parseBRL(editBalance);
+    // Com sinal: antes, um saldo negativo virava positivo ao salvar qualquer edição do Perfil.
+    const parsedBal = parseSignedBRL(editBalance);
     const parsedSales = parseBRL(editSales);
     const parsedEnc = Math.min(90, Math.max(0, Number(editEncumbered) || 0));
     const marginText = editMargin.trim().replace(",", ".");
