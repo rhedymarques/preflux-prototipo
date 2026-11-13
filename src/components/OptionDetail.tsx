@@ -299,7 +299,10 @@ export function OptionDetail({
             <BulletList items={content.assumptions} />
             <h3 className="mt-4 text-sm font-semibold text-ink">Limites dos ajustes</h3>
             <p className="mt-1 text-[13px] leading-relaxed text-muted">
-              Os valores são estimativas com dados sintéticos. O efeito real pode ser maior ou menor, e
+              {business.id === "custom"
+                ? "Os valores são estimativas feitas com os números que você informou."
+                : "Os valores são estimativas com dados sintéticos."}{" "}
+              O efeito real pode ser maior ou menor, e
               a variação possível da previsão continua valendo depois da medida.
             </p>
           </Block>

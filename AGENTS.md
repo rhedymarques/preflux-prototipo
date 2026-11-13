@@ -9,7 +9,7 @@ Antes de alterar este projeto, leia obrigatoriamente:
 
 - **Posicionamento de produto**: A **Preflux** é uma **startup independente** de previsão de caixa e apoio à decisão para pequenos negócios (evoluída a partir do conceito original do desafio Inovathon em `rhedymarques/antecipa-inovathon`). Não vincule a marca a uma única adquirente ou banco.
 - **Transparência e limites éticos**:
-  - Preserve sempre a identificação de **dados 100% sintéticos** (`SyntheticFooter` em todas as abas).
+  - Preserve sempre a identificação de **dados 100% sintéticos** (`SyntheticFooter` em todas as abas). Nos negócios de exemplo o rodapé diz "Demonstração com dados sintéticos"; em "Meu negócio" (piloto com números reais informados pelo lojista) ele diz que a previsão é estimada com os números informados, que os exemplos são sintéticos e que nenhuma ação financeira é executada. O texto vem de `DataOriginContext` (`src/components/ui.tsx`); o rodapé nunca some.
   - Nunca afirme que o app executa transações reais, contrata empréstimos, antecipa recebíveis diretamente ou possui integração bancária/Open Finance em produção.
   - Mantenha a distinção clara no diagnóstico de causa-raiz (`DiagnosisBadge`): problemas de **TIMING (descasamento de prazo)** permitem comparar antecipação dimensionada ou renegociação; problemas de **MARGEM / saída concentrada** bloqueiam promoções que queimam margem e priorizam ajuste de despesas/repasse.
 - **Estado derivado único**:

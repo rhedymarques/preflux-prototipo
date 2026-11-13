@@ -444,10 +444,10 @@ export function DesktopLayout({
                 type="button"
                 onClick={onResetDemo}
                 className="flex items-center gap-1 rounded-lg px-2 py-1.5 text-[11px] font-semibold text-primary hover:bg-surface-2 transition"
-                title="Limpar lançamentos manuais e restaurar dados padrão"
+                title="Limpar o que foi lançado nos negócios de exemplo (seu negócio não é alterado)"
               >
                 <RefreshCw className="size-3" />
-                <span>Restaurar</span>
+                <span>Restaurar exemplos</span>
               </button>
             )}
           </div>

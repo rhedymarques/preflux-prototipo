@@ -22,6 +22,7 @@ import {
   Shield,
   Trash2,
   Unplug,
+  Upload,
   X,
 } from "lucide-react";
 import type { Business, OperationalData } from "../data/mockData";
@@ -33,6 +34,15 @@ import {
 import { formatBRL, parseBRL, parseSignedBRL } from "../lib/format";
 import { segmentPrior } from "../lib/segmentPriors";
 import { printExecutivePdfReport } from "../lib/report";
+import {
+  LAST_BACKUP_KEY,
+  backupFileName,
+  buildBackup,
+  parseBackup,
+  restoreBackup,
+  type PrefluxBackup,
+  type BackupSummary,
+} from "../lib/backup";
 import { Card, Eyebrow, SectionTitle, SyntheticFooter } from "./ui";
 
 type CustomSegment = CustomProfile["segment"];
@@ -66,6 +76,19 @@ export function ProfileScreen({
     ofx: false,
   });
   const [exportedMsg, setExportedMsg] = useState(false);
+  const [lastBackup, setLastBackup] = useState<string | null>(() => {
+    try {
+      return localStorage.getItem(LAST_BACKUP_KEY);
+    } catch {
+      return null;
+    }
+  });
+  const [backupMsg, setBackupMsg] = useState<{ tone: "ok" | "risk"; text: string } | null>(null);
+  const [restoreCandidate, setRestoreCandidate] = useState<{
+    backup: PrefluxBackup;
+    summary: BackupSummary;
+  } | null>(null);
+  const backupInput = useRef<HTMLInputElement>(null);
   const [csvStatusMsg, setCsvStatusMsg] = useState<string | null>(null);
   const csvFileRef = useRef<HTMLInputElement>(null);
 
@@ -243,6 +266,40 @@ export function ProfileScreen({
     onUpdateProfile(nextProfile);
     void syncCompanyToBackend(nextProfile);
     setEditing(false);
+  };
+
+  const handleSaveBackup = () => {
+    try {
+      const now = new Date();
+      const backup = buildBackup(localStorage, now);
+      const blob = new Blob([JSON.stringify(backup, null, 2)], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = backupFileName(customProfile?.name, now);
+      a.click();
+      URL.revokeObjectURL(url);
+      localStorage.setItem(LAST_BACKUP_KEY, now.toISOString());
+      setLastBackup(now.toISOString());
+      setBackupMsg({
+        tone: "ok",
+        text: "Backup salvo na pasta de downloads. Guarde o arquivo num lugar seguro (pen drive, e-mail ou nuvem).",
+      });
+    } catch {
+      setBackupMsg({ tone: "risk", text: "Não foi possível salvar o backup neste navegador." });
+    }
+  };
+
+  const handleBackupFile = async (file: File | undefined) => {
+    if (!file) return;
+    const result = parseBackup(await file.text());
+    if (!result.ok) {
+      setRestoreCandidate(null);
+      setBackupMsg({ tone: "risk", text: result.error });
+      return;
+    }
+    setBackupMsg(null);
+    setRestoreCandidate({ backup: result.backup, summary: result.summary });
   };
 
   const handleExportCSV = () => {
@@ -710,12 +767,120 @@ export function ProfileScreen({
         )}
       </Card>
 
+      <Card labelledBy="backup-profile">
+        <Eyebrow>Backup</Eyebrow>
+        <SectionTitle id="backup-profile">Cópia de segurança dos seus dados</SectionTitle>
+        <p className="mt-2 text-[13px] leading-relaxed text-muted">
+          Sem login, seu negócio e seu caixa ficam só neste navegador. Se o histórico for limpo ou
+          você trocar de computador, eles se perdem. Salve um backup toda semana e guarde o arquivo.
+        </p>
+        <p className="mt-2 text-xs font-semibold text-ink">
+          Último backup:{" "}
+          <span className={lastBackup ? "text-ink" : "text-warn"}>
+            {lastBackup
+              ? new Date(lastBackup).toLocaleString("pt-BR", {
+                  day: "2-digit",
+                  month: "2-digit",
+                  year: "numeric",
+                  hour: "2-digit",
+                  minute: "2-digit",
+                })
+              : "nenhum ainda"}
+          </span>
+        </p>
+        <div className="mt-3 grid grid-cols-2 gap-2">
+          <button
+            type="button"
+            onClick={handleSaveBackup}
+            className="flex min-h-12 items-center justify-center gap-2 rounded-full bg-primary text-xs font-semibold text-white hover:bg-primary-strong"
+          >
+            <Download className="size-4" aria-hidden /> Salvar backup
+          </button>
+          <button
+            type="button"
+            onClick={() => backupInput.current?.click()}
+            className="flex min-h-12 items-center justify-center gap-2 rounded-full border border-primary/30 text-xs font-semibold text-primary hover:bg-surface-2"
+          >
+            <Upload className="size-4" aria-hidden /> Restaurar backup
+          </button>
+        </div>
+        <input
+          ref={backupInput}
+          type="file"
+          accept=".json,application/json"
+          aria-label="Arquivo de backup da Preflux"
+          className="hidden"
+          onChange={(e) => {
+            void handleBackupFile(e.target.files?.[0]);
+            e.target.value = "";
+          }}
+        />
+        {restoreCandidate && (
+          <div role="alert" className="mt-3 rounded-2xl border border-warn/40 bg-warn-soft p-3">
+            <p className="text-xs font-semibold text-ink">
+              Restaurar o backup
+              {restoreCandidate.summary.businessName
+                ? ` de “${restoreCandidate.summary.businessName}”`
+                : ""}
+              {restoreCandidate.summary.exportedAt
+                ? `, salvo em ${new Date(restoreCandidate.summary.exportedAt).toLocaleString("pt-BR", {
+                    day: "2-digit",
+                    month: "2-digit",
+                    year: "numeric",
+                    hour: "2-digit",
+                    minute: "2-digit",
+                  })}`
+                : ""}
+              ?
+            </p>
+            <p className="mt-1 text-xs leading-relaxed text-muted">
+              {restoreCandidate.summary.entries} lançamento(s) e {restoreCandidate.summary.paid} conta(s)
+              paga(s). Os dados atuais deste navegador serão substituídos.
+            </p>
+            <div className="mt-2.5 grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  try {
+                    restoreBackup(localStorage, restoreCandidate.backup);
+                    window.location.reload();
+                  } catch {
+                    setRestoreCandidate(null);
+                    setBackupMsg({ tone: "risk", text: "Não foi possível restaurar neste navegador." });
+                  }
+                }}
+                className="min-h-11 rounded-full bg-primary text-xs font-semibold text-white"
+              >
+                Restaurar agora
+              </button>
+              <button
+                type="button"
+                onClick={() => setRestoreCandidate(null)}
+                className="min-h-11 rounded-full border border-line-strong text-xs font-semibold text-ink"
+              >
+                Cancelar
+              </button>
+            </div>
+          </div>
+        )}
+        {backupMsg && (
+          <p
+            role="status"
+            className={`mt-2.5 rounded-xl px-3 py-2 text-center text-xs font-semibold ${
+              backupMsg.tone === "ok" ? "bg-ok-soft text-ok" : "bg-risk-soft text-risk"
+            }`}
+          >
+            {backupMsg.text}
+          </p>
+        )}
+      </Card>
+
       <Card labelledBy="about-profile">
         <Eyebrow>Sobre</Eyebrow>
         <SectionTitle id="about-profile">Preflux · startup independente</SectionTitle>
         <p className="mt-2 text-[13px] leading-relaxed text-muted">
-          Protótipo acadêmico com dados sintéticos. Nenhuma ação financeira é executada ou
-          contratada.
+          Protótipo acadêmico. Os negócios de exemplo usam dados sintéticos; “Meu negócio” usa os
+          números que você informa. Nenhuma ação financeira é executada ou contratada.
         </p>
         <p className="mt-3 text-xs font-semibold text-ink">Equipe · UFSCar Labs</p>
         <p className="mt-1 text-xs leading-relaxed text-muted">

@@ -320,7 +320,13 @@ export function Onboarding({
           onClick={next}
           className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-primary text-sm font-semibold text-white"
         >
-          {step === 1 ? "Começar" : step === steps ? "Ver previsão" : "Continuar"}{" "}
+          {step === 1
+            ? initialProfile
+              ? "Revisar meu negócio"
+              : "Cadastrar meu negócio"
+            : step === steps
+              ? "Ver previsão"
+              : "Continuar"}{" "}
           <ArrowRight className="size-4" aria-hidden />
         </button>
         {step === 1 && (
@@ -328,7 +334,7 @@ export function Onboarding({
             onClick={onSkip}
             className="mt-1 min-h-11 w-full rounded-full text-xs font-semibold text-primary hover:bg-surface-2"
           >
-            Já tenho conta (entrar na demonstração)
+            {initialProfile ? "Cancelar" : "Ver exemplos fictícios primeiro"}
           </button>
         )}
         {step === 4 && (

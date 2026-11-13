@@ -1082,3 +1082,57 @@ test("Sincronização do caixa: datas inválidas vindas do servidor são descart
   assert.deepEqual(parsed.entries.map((e) => e.id), ["ok"]);
   assert.deepEqual(parsed.paid.map((p) => p.payableId), ["b"]);
 });
+
+test("Backup do piloto: salva e restaura os dados do navegador e recusa arquivos estranhos", async () => {
+  const { buildBackup, parseBackup, restoreBackup, backupFileName, BACKUP_KEYS } = await import("../src/lib/backup.ts");
+  const mem = (init: Record<string, string>) => {
+    const m = new Map(Object.entries(init));
+    return {
+      getItem: (k: string) => (m.has(k) ? m.get(k)! : null),
+      setItem: (k: string, v: string) => void m.set(k, v),
+      removeItem: (k: string) => void m.delete(k),
+      dump: () => Object.fromEntries(m),
+    };
+  };
+  const original = mem({
+    "preflux-custom-profile": JSON.stringify({ name: "Bar Teste", segment: "Bar e restaurante", initialBalance: -1500 }),
+    "preflux-entries": JSON.stringify([{ id: "a" }, { id: "b" }]),
+    "preflux-paid": JSON.stringify([{ payableId: "x" }]),
+    "preflux-onboarding": "done",
+    "preflux-mvp-session": JSON.stringify({ token: "segredo" }),
+    "preflux-ledger-pending": JSON.stringify({ deletedIds: ["z"] }),
+  });
+  const backup = buildBackup(original, new Date("2026-11-13T15:00:00Z"));
+  assert.equal(backup.app, "preflux");
+  assert.ok(!("preflux-mvp-session" in backup.data), "o token de login não vai para o arquivo");
+  assert.ok(!("preflux-ledger-pending" in backup.data));
+
+  const parsed = parseBackup(JSON.stringify(backup));
+  assert.ok(parsed.ok);
+  if (!parsed.ok) return;
+  assert.deepEqual(parsed.summary, { exportedAt: "2026-11-13T15:00:00.000Z", businessName: "Bar Teste", entries: 2, paid: 1 });
+
+  // Outro computador, com dados diferentes: a restauração substitui tudo e limpa as pendências.
+  const other = mem({ "preflux-entries": "[]", "preflux-custom-profile": JSON.stringify({ name: "Outro" }),
+    "preflux-ledger-pending": "{}", "preflux-view-mode": "desktop" });
+  restoreBackup(other, parsed.backup);
+  const after = other.dump();
+  for (const key of BACKUP_KEYS) assert.equal(after[key], original.getItem(key) ?? undefined, key);
+  assert.equal(after["preflux-ledger-pending"], undefined);
+  assert.equal(after["preflux-view-mode"], "desktop", "preferência de exibição fica");
+  assert.equal(JSON.parse(after["preflux-custom-profile"]).initialBalance, -1500);
+
+  for (const bad of ["isto não é json", "{}", JSON.stringify({ app: "outro", kind: "backup", version: 1, data: {} }),
+    JSON.stringify({ ...backup, version: 2 }), JSON.stringify({ ...backup, data: {} }),
+    JSON.stringify({ ...backup, data: { "preflux-entries": "{quebrado" } }),
+    JSON.stringify({ ...backup, data: { "preflux-entries": JSON.stringify({ nao: "lista" }) } }),
+    JSON.stringify({ ...backup, data: { "preflux-entries": 42 } })]) {
+    assert.equal(parseBackup(bad).ok, false, bad.slice(0, 60));
+  }
+  // Chaves desconhecidas no arquivo são ignoradas, nunca gravadas.
+  const extra = parseBackup(JSON.stringify({ ...backup, data: { ...backup.data, "preflux-mvp-session": "x", "outra": "y" } }));
+  assert.ok(extra.ok && !("preflux-mvp-session" in extra.backup.data));
+
+  assert.equal(backupFileName("Quiosque Açaí & Cia", new Date(2026, 10, 13, 12)), "preflux-backup-quiosque-acai-cia-2026-11-13.json");
+  assert.equal(backupFileName(null, new Date(2026, 10, 13, 12)), "preflux-backup-meu-negocio-2026-11-13.json");
+});

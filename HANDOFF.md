@@ -314,6 +314,32 @@ Verificado: roteiros de navegador sem problemas após as correções. Um roteiro
 
 Não eram bugs (registrado para o próximo agente não repetir): o PDF abre por um iframe de impressão, não em nova aba; as grades de 3 colunas dentro da moldura de celular são intencionais (cartões pequenos).
 
+### 3.17. Pronto para o Piloto Real pelo Arquivo Único (`preflux_app.html`)
+Objetivo: entregar o arquivo a um primeiro lojista real, que vai usar no computador, sem servidor e sem login.
+
+1. **Rodapé de transparência conforme a origem dos números (`ui.tsx` `DataOriginContext`, `App.tsx`)**: nos exemplos o texto continua "Demonstração com dados sintéticos…". Em "Meu negócio" passa a dizer "Previsão estimada com os números que você informou, não é garantia. Os negócios de exemplo usam dados sintéticos. Nenhuma ação financeira é executada ou contratada." O rodapé segue em todas as abas, e a regra do AGENTS.md foi atualizada. Mesma distinção no detalhe das opções ("Limites dos ajustes") e no aviso do Relatório PDF. O "Sobre" do Perfil explica os dois casos.
+2. **Backup e restauração (`src/lib/backup.ts`, cartão "Backup" no Perfil)**: sem login, os dados ficam só no `localStorage`. "Salvar backup" baixa `preflux-backup-<negócio>-AAAA-MM-DD.json` com o perfil, os lançamentos, as contas pagas, as aferições e o estado do onboarding. Não leva o token de login nem as pendências de sincronização. O cartão mostra a data do último backup (`preflux-last-backup`). "Restaurar backup" confere o arquivo (app, versão, cada valor em JSON válido e do tipo certo, chaves desconhecidas ignoradas), mostra um resumo (nome, data, nº de lançamentos e contas) e só grava após "Restaurar agora". Depois recarrega a página.
+3. **Primeira tela e faixa de exemplo**: os botões do primeiro passo eram "Começar" e "Já tenho conta (entrar na demonstração)". Agora são "Cadastrar meu negócio" e "Ver exemplos fictícios primeiro" (ou "Revisar meu negócio" e "Cancelar" quando já existe um). Em qualquer aba de um negócio de exemplo aparece a faixa `DemoNotice`: "Exemplo fictício…", com "Cadastrar meu negócio" ou "Voltar para <nome>".
+4. **Bug achado no caminho: "Restaurar" apagava o negócio real.** O botão da barra lateral (e "Restaurar início" na moldura de celular), com um clique e sem confirmação, apagava "Meu negócio" e todo o caixa dele. Agora se chama "Restaurar exemplos", só aparece quando há lançamentos nos negócios de exemplo e só limpa esses lançamentos. Apagar tudo continua em "Apagar meus dados" (Perfil, com confirmação).
+
+Verificado no `preflux_app.html` aberto por `file://` (Chromium):
+- Primeira tela com os botões novos; faixa em todas as abas dos exemplos e ausente em "Meu negócio".
+- Rodapés nos dois casos.
+- Backup baixado sem token; arquivo errado recusado. Em outro navegador "limpo", o backup restaura nome, saldo negativo e lançamentos.
+- "Restaurar exemplos" preserva o negócio próprio.
+- Dados persistem ao reabrir o arquivo e ao abrir uma versão nova com outro nome.
+- Varredura das 4 abas, detalhe de opção e Perfil (desktop e iPhone, exemplo e negócio próprio) sem avisos do React nem textos quebrados.
+- Novo teste automatizado do backup.
+
+Limites do piloto pelo arquivo (dizer ao lojista):
+- Um computador e um navegador (Chrome ou Edge); no celular, abrir um HTML recebido por mensagem é instável.
+- Sem login nem sincronização, sem alertas por WhatsApp nem assistente com IA.
+- Backup semanal manual.
+
+5. **Moldura de celular no monitor com cabeçalhos espremidos (`index.css`, `PrefluxHome.tsx`)**: a moldura já ignorava `md:/lg:/xl:`, mas não `sm:` (≥ 640 px da *janela*). Dentro dela, os cabeçalhos de Início e Previsão (`sm:flex-row`) ficavam lado a lado em 390 px. Um nome longo como "… Beach Club" jogava o cartão do negócio para fora da tela, e o seletor 30/60 dias encavalava no PDF. Agora `sm:` também vale só fora da moldura. O botão PDF da Previsão, que era `hidden sm:inline-flex`, fica sempre visível (cabe até em 320 px, sem rolagem lateral). Conferido na moldura: as 4 abas (exemplo e negócio próprio), Perfil/Backup, cadastro e folha de lançamento dentro da moldura. O desktop segue com o cabeçalho em linha.
+
+Pendente, já existia antes: forçar o modo desktop numa tela estreita (390 a 768 px) gera rolagem horizontal pela barra do topo. Ao abrir no celular ou tablet o app usa a moldura, e lá não há rolagem.
+
 ---
 
 ## 4. Como Visualizar e Verificar o Projeto
@@ -328,7 +354,7 @@ Todos os comandos abaixo devem passar com código de saída `0`:
 
 ```bash
 pnpm typecheck      # Verifica tipos TypeScript (tsc --noEmit)
-pnpm test           # Executa os 31 testes automatizados do frontend/motor/PDF/atalhos/paridade com o servidor/calendário/importação/mescla/LGPD/formas de pagamento/saldo negativo/datas inválidas (tests/engine.test.ts)
+pnpm test           # Executa os 32 testes automatizados do frontend/motor/PDF/atalhos/paridade com o servidor/calendário/importação/mescla/LGPD/formas de pagamento/saldo negativo/datas inválidas/backup (tests/engine.test.ts)
 pnpm test:api       # Executa os 24 testes automatizados do backend FastAPI (backend/tests/test_mvp_backend.py)
 pnpm build          # Compila o bundle de produção em dist/ via Vite 8 (base: './')
 pnpm backtest --file extrato.ofx --segment "Bar e restaurante"   # Mede o acerto com dados reais (seção 3.13)
