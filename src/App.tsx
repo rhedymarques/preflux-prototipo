@@ -34,6 +34,7 @@ import {
   type EntryPreset,
 } from "./components/AppScreens";
 import { BusinessListContext } from "./components/BusinessSelect";
+import { DataOriginContext, DemoNotice } from "./components/ui";
 import { buildCustomBusiness, type CustomProfile } from "./lib/customBusiness";
 import {
   applyLedger,
@@ -61,7 +62,6 @@ import {
 import { HOTKEY_HELP, isTypingTarget, resolveHotkey } from "./lib/hotkeys";
 import { wipeBrowserData } from "./lib/lgpd";
 import {
-  EMPTY_PENDING,
   adoptMerged,
   hasPendingOps,
   sameCustomLedger,
@@ -469,18 +469,20 @@ export default function App() {
     );
   };
 
+  // Limpa só o que foi lançado nos negócios de exemplo. Antes, este botão (um clique, sem
+  // confirmação, ao lado de "Modo Celular") apagava também "Meu negócio" e todo o caixa dele; no
+  // piloto isso perderia os dados reais do lojista. Apagar tudo fica em "Apagar meus dados" (Perfil).
   const resetAllData = () => {
-    setEntries([]);
-    setPaid([]);
-    setPendingOps(EMPTY_PENDING);
-    setCustomProfile(null);
+    setEntries((list) => list.filter((e) => e.businessId === "custom"));
+    setPaid((list) => list.filter((p) => p.businessId === "custom"));
     setActiveOptionOverlays([]);
-    setBusinessId("bar");
     setProfileOpen(false);
     setDetail(null);
     showToast(
-      "Demonstração restaurada",
-      "Lançamentos manuais, contas pagas e perfil personalizado foram limpos.",
+      "Exemplos restaurados",
+      customProfile
+        ? "Lançamentos feitos nos negócios de exemplo foram limpos. Seu negócio não foi alterado."
+        : "Lançamentos e contas pagas dos negócios de exemplo foram limpos.",
     );
   };
 
@@ -578,9 +580,29 @@ export default function App() {
     business.status.level === "positive"
       ? "Seu caixa segue saudável nos próximos 60 dias. Veja sugestões para o negócio."
       : `Seu caixa pode ficar apertado perto de ${tightDate}. Veja o que fazer.`;
-  const hasUserModifications = entries.length > 0 || paid.length > 0 || customProfile !== null;
+  // Só os exemplos podem ser restaurados por esse atalho (ver `resetAllData`).
+  const hasUserModifications =
+    entries.some((e) => e.businessId !== "custom") || paid.some((p) => p.businessId !== "custom");
 
-  const renderActiveScreen = () => {
+  const isCustomActive = businessId === "custom" && customProfile !== null;
+  const renderActiveScreen = () => (
+    <DataOriginContext.Provider value={isCustomActive ? "custom" : "demo"}>
+      {!onboarding && !profileOpen && !isCustomActive && (
+        <DemoNotice
+          ownName={customProfile?.name?.trim() || (customProfile ? "Meu negócio" : null)}
+          onStartOwn={() => openDemoScreen("onboarding")}
+          onGoOwn={() => {
+            clearOptionOverlays();
+            setDetail(null);
+            setBusinessId("custom");
+          }}
+        />
+      )}
+      {renderScreen()}
+    </DataOriginContext.Provider>
+  );
+
+  const renderScreen = () => {
     if (onboarding) {
       return (
         <div className="mx-auto max-w-xl py-4 sm:py-8">
@@ -1032,7 +1054,7 @@ function BrandPanel({
               onClick={onResetDemo}
               className="rounded-full bg-surface-2 px-2.5 py-1 text-[10px] font-semibold text-primary hover:bg-surface-3"
             >
-              Restaurar início
+              Restaurar exemplos
             </button>
           )}
         </div>

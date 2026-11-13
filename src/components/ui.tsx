@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { createContext, useContext, type ReactNode } from "react";
 import {
   Calendar,
   CircleAlert,
@@ -156,11 +156,57 @@ export function DiagnosisBadge({
   );
 }
 
+/**
+ * De onde vêm os números da tela: um negócio de exemplo (sintético) ou "Meu negócio" (números
+ * informados pelo lojista no piloto). O rodapé de transparência muda o texto, mas aparece sempre.
+ */
+export const DataOriginContext = createContext<"demo" | "custom">("demo");
+
 export function SyntheticFooter({ className = "" }: { className?: string }) {
+  const origin = useContext(DataOriginContext);
   return (
     <footer className={`px-2 pt-2 text-center text-xs leading-relaxed text-muted ${className}`}>
-      Demonstração com dados sintéticos. Nenhuma ação financeira é executada ou contratada.
+      {origin === "custom"
+        ? "Previsão estimada com os números que você informou, não é garantia. Os negócios de exemplo usam dados sintéticos. Nenhuma ação financeira é executada ou contratada."
+        : "Demonstração com dados sintéticos. Nenhuma ação financeira é executada ou contratada."}
     </footer>
+  );
+}
+
+/**
+ * Faixa no topo das telas quando um negócio de exemplo está aberto: deixa claro que os números
+ * são fictícios e leva ao cadastro do negócio real (ou de volta a ele, se já existir).
+ */
+export function DemoNotice({
+  ownName,
+  onStartOwn,
+  onGoOwn,
+}: {
+  ownName: string | null;
+  onStartOwn: () => void;
+  onGoOwn: () => void;
+}) {
+  return (
+    <div
+      role="note"
+      className="mx-4 mb-3 mt-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-2 rounded-2xl border border-warn/30 bg-warn-soft px-3.5 py-2.5 md:mx-0"
+    >
+      <p className="min-w-0 flex-1 text-xs leading-snug text-ink">
+        <span className="font-semibold">Exemplo fictício.</span>{" "}
+        <span className="text-muted">
+          {ownName
+            ? "Os números desta tela são sintéticos."
+            : "Os números desta tela são sintéticos. Vai usar com o seu negócio?"}
+        </span>
+      </p>
+      <button
+        type="button"
+        onClick={ownName ? onGoOwn : onStartOwn}
+        className="inline-flex min-h-9 shrink-0 items-center rounded-full bg-primary px-3.5 text-xs font-semibold text-white hover:bg-primary-strong"
+      >
+        {ownName ? `Voltar para ${ownName}` : "Cadastrar meu negócio"}
+      </button>
+    </div>
   );
 }
 
