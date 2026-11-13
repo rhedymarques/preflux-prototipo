@@ -54,7 +54,6 @@ export function formatLongDate(iso: string) {
   return longFmt.format(toDate(iso));
 }
 
-/** Converte "1.234,56" ou "1234.56" em número. */
 /**
  * Como `parseBRL`, mas preserva o sinal: "-2.500", "−2.500" (sinal de menos tipográfico) e
  * "R$ -2.500,00" viram -2500. Para campos de saldo, que podem estar negativos (cheque especial).
@@ -66,6 +65,7 @@ export function parseSignedBRL(text: string) {
   return negative && value !== 0 ? -value : value;
 }
 
+/** Converte "1.234,56" ou "1234.56" em número. */
 export function parseBRL(text: string) {
   const clean = text.replace(/[^\d.,]/g, "");
   if (!clean) return 0;
