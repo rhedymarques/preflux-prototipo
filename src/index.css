@@ -29,10 +29,19 @@
 }
 
 /*
- * Os layouts de várias colunas (md:, lg:, xl:) valem apenas fora da moldura de celular.
+ * Os layouts de várias colunas (sm:, md:, lg:, xl:) valem apenas fora da moldura de celular.
  * Sem isto, o "Modo Celular" aberto em um monitor largo herdaria as grades de desktop
  * espremidas em 390px, porque as media queries olham a janela e não a moldura.
  */
+/* sm: também. Sem ele, cabeçalhos com `sm:flex-row` ficavam lado a lado dentro da moldura e um
+ * nome de negócio longo empurrava o seletor para fora da tela. */
+@custom-variant sm {
+  @media (width >= 40rem) {
+    &:not(:where(.pf-phone *)) {
+      @slot;
+    }
+  }
+}
 @custom-variant md {
   @media (width >= 48rem) {
     &:not(:where(.pf-phone *)) {

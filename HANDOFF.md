@@ -336,6 +336,8 @@ Limites do piloto pelo arquivo (dizer ao lojista):
 - Sem login nem sincronização, sem alertas por WhatsApp nem assistente com IA.
 - Backup semanal manual.
 
+5. **Moldura de celular no monitor com cabeçalhos espremidos (`index.css`, `PrefluxHome.tsx`)**: a moldura já ignorava `md:/lg:/xl:`, mas não `sm:` (≥ 640 px da *janela*). Dentro dela, os cabeçalhos de Início e Previsão (`sm:flex-row`) ficavam lado a lado em 390 px. Um nome longo como "… Beach Club" jogava o cartão do negócio para fora da tela, e o seletor 30/60 dias encavalava no PDF. Agora `sm:` também vale só fora da moldura. O botão PDF da Previsão, que era `hidden sm:inline-flex`, fica sempre visível (cabe até em 320 px, sem rolagem lateral). Conferido na moldura: as 4 abas (exemplo e negócio próprio), Perfil/Backup, cadastro e folha de lançamento dentro da moldura. O desktop segue com o cabeçalho em linha.
+
 Pendente, já existia antes: forçar o modo desktop numa tela estreita (390 a 768 px) gera rolagem horizontal pela barra do topo. Ao abrir no celular ou tablet o app usa a moldura, e lá não há rolagem.
 
 ---
