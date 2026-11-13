@@ -16,9 +16,9 @@ export const BACKUP_KEYS = [
 ] as const;
 
 /**
- * Chaves removidas ao restaurar, mas fora do backup: a sessão de login (um token não deve circular
- * num arquivo) e as alterações ainda não sincronizadas (pertencem à conta do servidor deste
- * navegador, não ao backup restaurado).
+ * Fora do backup: a sessão de login (`preflux-mvp-session`, um token não deve circular num arquivo;
+ * restaurar a mantém como está) e as alterações ainda não sincronizadas, que pertencem à conta do
+ * servidor deste navegador e por isso são apagadas ao restaurar.
  */
 const CLEARED_ON_RESTORE = ["preflux-ledger-pending"] as const;
 
