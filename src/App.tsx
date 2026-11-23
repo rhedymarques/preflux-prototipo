@@ -61,7 +61,10 @@ import {
 } from "./lib/apiClient";
 import { HOTKEY_HELP, isTypingTarget, resolveHotkey } from "./lib/hotkeys";
 import { wipeBrowserData } from "./lib/lgpd";
+import { FORECAST_LOG_KEY, parseForecastLog, recordSnapshot } from "./lib/forecastLog";
+import { anchorTypedBalance as anchorTypedBalanceTo } from "./lib/balanceAnchor";
 import {
+  EMPTY_PENDING,
   adoptMerged,
   hasPendingOps,
   sameCustomLedger,
@@ -112,6 +115,9 @@ export default function App() {
   const [pendingOps, setPendingOps] = useState<PendingLedgerOps>(() =>
     normalizePending(loadJSON<Partial<PendingLedgerOps> | null>("preflux-ledger-pending", null)),
   );
+  const [forecastLog, setForecastLog] = useState(() =>
+    parseForecastLog(loadJSON<unknown>(FORECAST_LOG_KEY, [])),
+  );
   const [cashOpenRequest, setCashOpenRequest] = useState(0);
   const [cashPreset, setCashPreset] = useState<EntryPreset>("entry");
   const [toast, setToast] = useState<{ title: string; detail: string } | null>(null);
@@ -146,6 +152,18 @@ export default function App() {
     }
     return "desktop";
   });
+
+  // Abaixo de 768 px o modo desktop não cabe (só a barra lateral tem 256 px): usa sempre o layout
+  // de celular, sem apagar a preferência salva, que volta a valer quando a janela alarga.
+  const [narrowScreen, setNarrowScreen] = useState(
+    () => typeof window !== "undefined" && window.innerWidth < 768,
+  );
+  useEffect(() => {
+    const onResize = () => setNarrowScreen(window.innerWidth < 768);
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
+  const effectiveViewMode = narrowScreen ? "mobile" : viewMode;
 
   const toggleViewMode = () => {
     setViewMode((cur) => {
@@ -439,9 +457,15 @@ export default function App() {
         : localISODate(),
   });
 
-  const updateBusinessProfile = (rawProfile: CustomProfile) => {
-    const nextProfile = withBalanceDate(rawProfile, customProfile);
+  const anchorTypedBalance = (profile: CustomProfile) =>
+    anchorTypedBalanceTo(profile, entries, paid, realToday);
+
+  const updateBusinessProfile = (rawProfile: CustomProfile, opts?: { balanceTyped?: boolean }) => {
+    const nextProfile = opts?.balanceTyped
+      ? anchorTypedBalance(rawProfile)
+      : withBalanceDate(rawProfile, customProfile);
     setCustomProfile(nextProfile);
+    void syncCompanyToBackend(nextProfile);
     setBusinessId("custom");
     showToast(
       `Negócio atualizado: ${nextProfile.name}`,
@@ -458,7 +482,17 @@ export default function App() {
     const server = await deleteServerAccount();
     wipeBrowserData();
     saveMvpSession(null);
-    resetAllData();
+    // Zera também o que está na memória do app. Antes chamava `resetAllData`, que passou a
+    // preservar "Meu negócio": os lançamentos voltavam a ser gravados logo depois de apagados.
+    setEntries([]);
+    setPaid([]);
+    setPendingOps(EMPTY_PENDING);
+    setCustomProfile(null);
+    setForecastLog([]);
+    setActiveOptionOverlays([]);
+    setBusinessId("bar");
+    setProfileOpen(false);
+    setDetail(null);
     showToast(
       server === "failed" ? "Dados apagados só deste navegador" : "Seus dados foram apagados",
       server === "deleted"
@@ -585,6 +619,33 @@ export default function App() {
     entries.some((e) => e.businessId !== "custom") || paid.some((p) => p.businessId !== "custom");
 
   const isCustomActive = businessId === "custom" && customProfile !== null;
+
+  // Diário de previsões (src/lib/forecastLog.ts): um retrato por dia do negócio próprio, para medir
+  // o acerto com os dados reais do piloto. Os exemplos ficam de fora (data de referência fixa).
+  const snapshotToday = isCustomActive ? business.today : undefined;
+  const snapshotBalance = data.currentBalance;
+  // Conferido = o saldo foi digitado ou veio do extrato hoje (a data do saldo é carimbada quando muda).
+  const snapshotConfirmed = !!snapshotToday && business.balanceDate === snapshotToday;
+  const snapshotForecast = business.forecast;
+  useEffect(() => {
+    if (!snapshotToday || snapshotForecast.length === 0) return;
+    setForecastLog((log) => {
+      const next = recordSnapshot(log, {
+        today: snapshotToday,
+        balance: snapshotBalance,
+        confirmed: snapshotConfirmed,
+        forecast: snapshotForecast,
+      });
+      if (next !== log) {
+        try {
+          localStorage.setItem(FORECAST_LOG_KEY, JSON.stringify(next));
+        } catch {
+          // Navegador sem armazenamento: o diário fica só nesta sessão.
+        }
+      }
+      return next;
+    });
+  }, [snapshotToday, snapshotBalance, snapshotConfirmed, snapshotForecast]);
   const renderActiveScreen = () => (
     <DataOriginContext.Provider value={isCustomActive ? "custom" : "demo"}>
       {!onboarding && !profileOpen && !isCustomActive && (
@@ -611,8 +672,9 @@ export default function App() {
               key={onboardingKey}
               initialProfile={customProfile}
               onComplete={(profile) => {
-                setCustomProfile(withBalanceDate(profile, null));
-                void syncCompanyToBackend(profile);
+                const anchored = anchorTypedBalance(profile);
+                setCustomProfile(anchored);
+                void syncCompanyToBackend(anchored);
                 setPaid((records) => records.filter((r) => r.businessId !== "custom"));
                 setBusinessId("custom");
                 finishOnboarding("preflux");
@@ -631,6 +693,7 @@ export default function App() {
             business={business}
             data={data}
             customProfile={customProfile}
+            forecastLog={forecastLog}
             onBack={() => setProfileOpen(false)}
             onUpdateProfile={updateBusinessProfile}
             onResetData={() => void wipeAllData()}
@@ -703,7 +766,7 @@ export default function App() {
     );
   };
 
-  if (viewMode === "desktop") {
+  if (effectiveViewMode === "desktop") {
     return (
       <BusinessListContext.Provider value={allBusinesses}>
         <DesktopLayout
@@ -796,7 +859,7 @@ export default function App() {
               setBusinessId(id);
             }}
             onResetDemo={resetAllData}
-            onToggleViewMode={toggleViewMode}
+            onToggleViewMode={narrowScreen ? undefined : toggleViewMode}
           />
 
           <div className="flex w-full flex-col items-center sm:w-auto">
@@ -811,8 +874,9 @@ export default function App() {
                     key={onboardingKey}
                     initialProfile={customProfile}
                     onComplete={(profile) => {
-                      setCustomProfile(withBalanceDate(profile, null));
-                      void syncCompanyToBackend(profile);
+                      const anchored = anchorTypedBalance(profile);
+                      setCustomProfile(anchored);
+                      void syncCompanyToBackend(anchored);
                       setPaid((records) => records.filter((r) => r.businessId !== "custom"));
                       setBusinessId("custom");
                       finishOnboarding("preflux");
@@ -836,15 +900,17 @@ export default function App() {
                         </span>
                       </div>
                       <div className="flex items-center">
-                        <button
-                          type="button"
-                          onClick={toggleViewMode}
-                          title="Alternar para Modo Desktop (Tela Cheia)"
-                          aria-label="Alternar para Modo Desktop (Tela Cheia)"
-                          className="grid size-11 place-items-center rounded-full text-ink transition hover:bg-surface-2"
-                        >
-                          <Monitor aria-hidden className="size-5 text-primary" />
-                        </button>
+                        {!narrowScreen && (
+                          <button
+                            type="button"
+                            onClick={toggleViewMode}
+                            title="Alternar para Modo Desktop (Tela Cheia)"
+                            aria-label="Alternar para Modo Desktop (Tela Cheia)"
+                            className="grid size-11 place-items-center rounded-full text-ink transition hover:bg-surface-2"
+                          >
+                            <Monitor aria-hidden className="size-5 text-primary" />
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() => {

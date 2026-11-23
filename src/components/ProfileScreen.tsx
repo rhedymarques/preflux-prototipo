@@ -5,7 +5,6 @@ import {
   loadMvpSession,
   requestOtpCode,
   saveMvpSession,
-  syncCompanyToBackend,
   verifyOtpCode,
   type MvpSession,
 } from "../lib/apiClient";
@@ -43,6 +42,7 @@ import {
   type PrefluxBackup,
   type BackupSummary,
 } from "../lib/backup";
+import { evaluateForecastLog, forecastLogCsv, type ForecastSnapshot } from "../lib/forecastLog";
 import { Card, Eyebrow, SectionTitle, SyntheticFooter } from "./ui";
 
 type CustomSegment = CustomProfile["segment"];
@@ -52,8 +52,11 @@ interface ProfileProps {
   data: OperationalData;
   customProfile: CustomProfile | null;
   onBack: () => void;
-  onUpdateProfile: (profile: CustomProfile) => void;
+  /** `balanceTyped`: o lojista digitou o saldo (vale como saldo de agora, ancorado pelo App). */
+  onUpdateProfile: (profile: CustomProfile, opts?: { balanceTyped?: boolean }) => void;
   onResetData: () => void;
+  /** Diário de previsões do negócio próprio (mantido pelo App). */
+  forecastLog?: ForecastSnapshot[];
   onLogout: () => void;
 }
 
@@ -64,6 +67,7 @@ export function ProfileScreen({
   onBack,
   onUpdateProfile,
   onResetData,
+  forecastLog = [],
   onLogout,
 }: ProfileProps) {
   const [confirm, setConfirm] = useState(false);
@@ -89,6 +93,7 @@ export function ProfileScreen({
     summary: BackupSummary;
   } | null>(null);
   const backupInput = useRef<HTMLInputElement>(null);
+  const accuracy = evaluateForecastLog(forecastLog);
   const [csvStatusMsg, setCsvStatusMsg] = useState<string | null>(null);
   const csvFileRef = useRef<HTMLInputElement>(null);
 
@@ -169,7 +174,6 @@ export function ProfileScreen({
       bills: merged,
     };
     onUpdateProfile(nextProfile);
-    void syncCompanyToBackend(nextProfile);
     window.setTimeout(() => setCsvStatusMsg(null), 7000);
   };
 
@@ -208,7 +212,6 @@ export function ProfileScreen({
         bills: merged,
       };
       onUpdateProfile(nextProfile);
-      void syncCompanyToBackend(nextProfile);
       window.setTimeout(() => setCsvStatusMsg(null), 6000);
     };
     reader.readAsText(file, "utf-8");
@@ -224,6 +227,10 @@ export function ProfileScreen({
   const [editName, setEditName] = useState(business.name);
   const [editSegment, setEditSegment] = useState<CustomSegment>(initialSeg);
   const [editBalance, setEditBalance] = useState(String(Math.round(data.currentBalance)));
+  // O campo mostra o saldo de agora (com os lançamentos desde a data do saldo). Sem tocar nele, o
+  // saldo guardado e a data dele ficam como estão: antes, salvar só o nome regravava o saldo
+  // exibido como saldo-base, e os lançamentos do dia passavam a contar duas vezes.
+  const [balanceTouched, setBalanceTouched] = useState(false);
   const [editSales, setEditSales] = useState(String(Math.round(business.simulation.monthlySales)));
   const [editEncumbered, setEditEncumbered] = useState(
     String(customProfile?.encumberedReceivablesPct ?? 0),
@@ -253,7 +260,12 @@ export function ProfileScreen({
       tenure:
         customProfile?.tenure ??
         (business.lowHistory ? "Menos de 6 meses" : "De 6 meses a 2 anos"),
-      initialBalance: Number.isFinite(parsedBal) ? parsedBal : defaults.initialBalance,
+      initialBalance:
+        !balanceTouched && customProfile
+          ? customProfile.initialBalance
+          : Number.isFinite(parsedBal)
+            ? parsedBal
+            : defaults.initialBalance,
       monthlySales: parsedSales > 0 ? parsedSales : defaults.monthlySales,
       encumberedReceivablesPct: parsedEnc,
       grossMarginPct:
@@ -263,8 +275,8 @@ export function ProfileScreen({
       fixedCostsComplete: editFixedComplete,
       bills: customProfile?.bills ?? [],
     };
-    onUpdateProfile(nextProfile);
-    void syncCompanyToBackend(nextProfile);
+    onUpdateProfile(nextProfile, { balanceTyped: balanceTouched || !customProfile });
+    setBalanceTouched(false);
     setEditing(false);
   };
 
@@ -300,6 +312,16 @@ export function ProfileScreen({
     }
     setBackupMsg(null);
     setRestoreCandidate({ backup: result.backup, summary: result.summary });
+  };
+
+  const handleExportForecastLog = () => {
+    const blob = new Blob([forecastLogCsv(forecastLog)], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "preflux-diario-de-previsoes.csv";
+    a.click();
+    URL.revokeObjectURL(url);
   };
 
   const handleExportCSV = () => {
@@ -357,6 +379,7 @@ export function ProfileScreen({
             onClick={() => {
               setEditName(business.name);
               setEditBalance(String(Math.round(data.currentBalance)));
+              setBalanceTouched(false);
               setEditSales(String(Math.round(business.simulation.monthlySales)));
               setEditEncumbered(String(customProfile?.encumberedReceivablesPct ?? 0));
               setEditing((v) => !v);
@@ -396,7 +419,10 @@ export function ProfileScreen({
                 <input
                   inputMode="decimal"
                   value={editBalance}
-                  onChange={(e) => setEditBalance(e.target.value.replace(/[^\d.,-]/g, ""))}
+                  onChange={(e) => {
+                    setBalanceTouched(true);
+                    setEditBalance(e.target.value.replace(/[^\d.,−-]/g, ""));
+                  }}
                   className="mt-1 h-11 w-full rounded-xl border border-line bg-white px-3 text-sm font-semibold tabular-nums text-ink outline-none focus:border-primary"
                 />
               </label>
@@ -766,6 +792,67 @@ export function ProfileScreen({
           </p>
         )}
       </Card>
+
+      {business.id === "custom" && (
+        <Card labelledBy="accuracy-profile">
+          <Eyebrow>Acerto da previsão</Eyebrow>
+          <SectionTitle id="accuracy-profile">A previsão está acertando?</SectionTitle>
+          <p className="mt-2 text-[13px] leading-relaxed text-muted">
+            Todo dia em que você abre o app, a Preflux guarda o que previu para daqui a 7, 15 e 30
+            dias. Quando a data chega, compara com o saldo do banco. Só contam os dias em que o saldo
+            foi conferido: atualize “Saldo hoje” acima com o valor do banco, ou importe o extrato,
+            pelo menos uma vez por semana.
+          </p>
+          {accuracy.length === 0 ? (
+            <p className="mt-3 rounded-xl bg-surface-2 px-3 py-2.5 text-xs leading-relaxed text-ink">
+              {forecastLog.length === 0
+                ? "Nenhuma previsão guardada ainda. A primeira é guardada hoje."
+                : `${forecastLog.length} dia(s) de previsão guardados, ${
+                    forecastLog.filter((s) => s.confirmed).length
+                  } com saldo conferido. A primeira comparação aparece quando uma data prevista chegar e o saldo daquele dia for conferido.`}
+            </p>
+          ) : (
+            <div className="mt-3 overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="text-muted">
+                  <tr>
+                    <th scope="col" className="py-1.5 pr-2 font-semibold">Previsão para</th>
+                    <th scope="col" className="py-1.5 pr-2 font-semibold">Erro médio</th>
+                    <th scope="col" className="py-1.5 pr-2 font-semibold">Dentro da faixa</th>
+                    <th scope="col" className="py-1.5 font-semibold">Comparações</th>
+                  </tr>
+                </thead>
+                <tbody className="text-ink">
+                  {accuracy.map((a) => (
+                    <tr key={a.h} className="border-t border-line">
+                      <td className="py-2 pr-2 font-semibold">{a.h} dias</td>
+                      <td className="py-2 pr-2 tabular-nums">{formatBRL(Math.round(a.meanAbsError))}</td>
+                      <td className="py-2 pr-2 tabular-nums">{Math.round(a.insideBand * 100)}%</td>
+                      <td className="py-2 tabular-nums">{a.n}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              <p className="mt-2 text-[11px] leading-relaxed text-muted">
+                Para comparar: supor que o saldo fica igual ao de hoje erraria em média{" "}
+                {accuracy
+                  .map((a) => `${formatBRL(Math.round(a.naiveMeanAbsError))} em ${a.h} dias`)
+                  .join(", ")}
+                . Com poucas comparações, o resultado ainda varia muito.
+              </p>
+            </div>
+          )}
+          {forecastLog.length > 0 && (
+            <button
+              type="button"
+              onClick={handleExportForecastLog}
+              className="mt-3 flex min-h-11 w-full items-center justify-center gap-2 rounded-full border border-primary/30 text-xs font-semibold text-primary hover:bg-surface-2"
+            >
+              <Download className="size-4" aria-hidden /> Exportar diário de previsões (CSV)
+            </button>
+          )}
+        </Card>
+      )}
 
       <Card labelledBy="backup-profile">
         <Eyebrow>Backup</Eyebrow>

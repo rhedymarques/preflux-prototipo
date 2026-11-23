@@ -13,6 +13,7 @@ export const BACKUP_KEYS = [
   "preflux-paid",
   "preflux-mvp-outcomes",
   "preflux-onboarding",
+  "preflux-forecast-log",
 ] as const;
 
 /**
@@ -25,7 +26,12 @@ const CLEARED_ON_RESTORE = ["preflux-ledger-pending"] as const;
 /** Data do último backup salvo neste navegador (para lembrar o lojista). */
 export const LAST_BACKUP_KEY = "preflux-last-backup";
 
-const JSON_ARRAY_KEYS = new Set(["preflux-entries", "preflux-paid", "preflux-mvp-outcomes"]);
+const JSON_ARRAY_KEYS = new Set([
+  "preflux-entries",
+  "preflux-paid",
+  "preflux-mvp-outcomes",
+  "preflux-forecast-log",
+]);
 
 export interface PrefluxBackup {
   app: "preflux";
