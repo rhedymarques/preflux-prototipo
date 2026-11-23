@@ -983,10 +983,10 @@ export function ProfileScreen({
           Protótipo acadêmico. Os negócios de exemplo usam dados sintéticos; “Meu negócio” usa os
           números que você informa. Nenhuma ação financeira é executada ou contratada.
         </p>
-        <p className="mt-3 text-xs font-semibold text-ink">Equipe · UFSCar Labs</p>
-        <p className="mt-1 text-xs leading-relaxed text-muted">
-          Rhédy Marques · Christian Hugo Cavalcante dos Santos · Otávio Martinez · Matheus Oliveira
+        <p className="mt-3 text-xs font-semibold text-ink">
+          Equipe · Projeto da disciplina de Empreendedorismo
         </p>
+        <p className="mt-1 text-xs leading-relaxed text-muted">Rhédy Marques · Otávio Martinez</p>
       </Card>
 
       <button

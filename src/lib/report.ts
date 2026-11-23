@@ -406,7 +406,7 @@ export function buildExecutiveReportHtml({
 
   <footer class="footer">
     <div>
-      <strong>Aviso de transparência (${business.id === "custom" ? "números informados pelo usuário" : "dados sintéticos / simulados"}):</strong> Protótipo acadêmico independente (UFSCar Labs).
+      <strong>Aviso de transparência (${business.id === "custom" ? "números informados pelo usuário" : "dados sintéticos / simulados"}):</strong> Protótipo acadêmico independente (disciplina de Empreendedorismo).
       Os valores e projeções são estimativas estatísticas de apoio à decisão; nenhuma transação bancária ou contratação de crédito é executada.
     </div>
     <div style="white-space:nowrap;">Preflux MVP v2.2</div>

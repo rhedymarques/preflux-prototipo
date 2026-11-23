@@ -466,7 +466,7 @@ export function DesktopLayout({
           )}
 
           <p className="mt-2 text-[10px] leading-snug text-muted">
-            UFSCar Labs · Rhédy Marques & equipe
+            Empreendedorismo · Rhédy Marques e Otávio Martinez
           </p>
         </div>
       </aside>

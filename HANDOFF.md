@@ -47,7 +47,7 @@
 - **Selo de Diagnóstico de Causa-Raiz (`DiagnosisBadge` em `ui.tsx`, `AppScreens.tsx` e `PrefluxHome.tsx`)**: explicita visualmente se o cenário decorre de **Descasamento de prazo (timing)**, **Pressão de margem e saídas concentradas**, **Caixa saudável e estoque já pago** ou **Pouco histórico (incerteza ampliada)**.
 - **Acessibilidade em Status de Contas (`StatusPill` em `AppScreens.tsx`)**: todas as pílulas de vencimento (`Atrasada`, `Vence hoje`, `A vencer`, `Paga`) combinam ícone semântico + cor + borda de contraste.
 - **Rodapé Ético Unificado (`SyntheticFooter` em `ui.tsx`)**: presente no final de todas as telas (`Início`, `Vendas`, `Caixa diário`, `Previsão`, `Detalhe da medida` e `Perfil`).
-- **Créditos Completos**: `Rhédy Marques · Christian Hugo Cavalcante dos Santos · Otávio Martinez · Matheus Oliveira` no rodapé externo e na tela de Perfil.
+- **Créditos**: `Rhédy Marques · Otávio Martinez`, projeto da disciplina de Empreendedorismo, no rodapé externo, na barra lateral, no Perfil e no relatório PDF (seção 3.20). A apresentação no UFSCar Labs, com a equipe completa, fica para depois.
 
 ### 3.2. Novas Melhorias de Produto e Motor Implementadas
 1. **Onboarding Escalável por Porte (`Onboarding.tsx` + `customBusiness.ts`)**:
@@ -418,6 +418,9 @@ Teste de estresse do motor local, paridade com o motor do servidor, entradas ext
 - "Recebíveis comprometidos" é aplicado nos dois motores como retenção proporcional de todas as vendas no cartão, sem teto. Com 50% comprometidos e margem baixa, dobrar as vendas piora o saldo previsto. O correto seria limitar ao saldo da dívida ou à agenda existente; calibrar com o piloto.
 - O formato da faixa difere um pouco: a do app é mais estreita nos primeiros dias (0,77× no dia 5) e levemente mais larga no fim (1,08× no dia 59), porque usa raiz do tempo e o servidor usa Monte Carlo. A média coincide.
 - Com margem curta e aperto, o app sugere "ajustar despesas" e o servidor costuma sugerir "renegociar com fornecedor". As duas são permitidas pela trava; a tela usa a do app.
+
+### 3.20. Créditos para a Disciplina de Empreendedorismo
+A versão para a disciplina de Empreendedorismo credita só **Rhédy Marques e Otávio Martinez**, e não cita mais o UFSCar Labs: rodapé externo (`App.tsx`), barra lateral (`DesktopLayout.tsx`), cartão "Sobre" do Perfil, aviso do relatório PDF (`report.ts`) e seção "Equipe" do README. O teste do relatório passou a conferir "disciplina de Empreendedorismo". Para a apresentação futura no UFSCar Labs, com a equipe completa, basta reverter esses cinco pontos. O `PLANO_MVP.md` é histórico e mantém a equipe original.
 
 ---
 

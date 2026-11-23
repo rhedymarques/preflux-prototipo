@@ -1037,8 +1037,8 @@ export default function App() {
             </div>
 
             <p className="mt-4 max-w-md px-6 pb-8 text-center text-[11px] leading-5 text-muted sm:max-w-none sm:px-0 sm:pb-4">
-              Startup independente · UFSCar Labs — Rhédy Marques · Christian Hugo Cavalcante dos
-              Santos · Otávio Martinez · Matheus Oliveira
+              Startup independente · Projeto da disciplina de Empreendedorismo — Rhédy Marques ·
+              Otávio Martinez
             </p>
           </div>
         </div>

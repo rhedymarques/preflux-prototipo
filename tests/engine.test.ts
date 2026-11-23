@@ -295,7 +295,7 @@ test("Gerador de Relatório Executivo de Caixa (PDF/HTML 1 página) inclui gráf
   assert.ok(html.includes("<svg"));
   assert.ok(html.includes("Plano Combinado Simulado (2 medidas)"));
   assert.ok(html.includes("dados sintéticos"));
-  assert.ok(html.includes("UFSCar Labs"));
+  assert.ok(html.includes("disciplina de Empreendedorismo"));
 });
 
 test("Atalhos de teclado: teclas mapeiam para ações e respeitam modificadores e campos de texto", async () => {
