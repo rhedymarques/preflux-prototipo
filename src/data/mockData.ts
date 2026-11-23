@@ -119,6 +119,12 @@ export interface Business {
   today?: string;
   /** Data em que o saldo inicial foi informado; lançamentos anteriores a ela já estão nesse saldo. */
   balanceDate?: string;
+  /**
+   * Causa-raiz de margem (sobra pouco), e não de prazo: margem bruta ≤ 28% ou saídas fixas acima
+   * de 96% das vendas, mesma regra do servidor. Calculada no negócio próprio; nos exemplos,
+   * ausente (vale o perfil do "mercado"). Use `isMarginShort`.
+   */
+  marginShort?: boolean;
 }
 
 export type PaymentMethod =

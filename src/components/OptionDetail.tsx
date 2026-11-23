@@ -16,7 +16,7 @@ import {
 import { getOptionContent, optionDelta, type Business, type OptionId } from "../data/mockData";
 import { loadLocalOutcomes, recordActionOutcome } from "../lib/apiClient";
 import { formatBRL, formatShortDate, formatSignedBRL } from "../lib/format";
-import { summarize } from "../lib/forecast";
+import { isMarginShort, summarize } from "../lib/forecast";
 import { CompareChart } from "./CompareChart";
 import { Card, Eyebrow, OptionGlyph, SyntheticFooter } from "./ui";
 import type { Horizon } from "./PrefluxHome";
@@ -121,7 +121,7 @@ export function OptionDetail({
 
   const handleCommitOutcome = async () => {
     const diagnosisCause =
-      business.templateId === "mercado"
+      isMarginShort(business)
         ? "margem"
         : business.lowHistory
           ? "historico"

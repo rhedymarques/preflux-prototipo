@@ -76,3 +76,12 @@ export function genericStatus(level: StatusLevel): Business["status"] {
       };
   }
 }
+
+/**
+ * Diagnóstico de margem (e não de prazo): bloqueia promoção e antecipação e prioriza despesas e
+ * repasse. No negócio próprio vem do cálculo real (`marginShort`); nos exemplos, do perfil do
+ * mercado de bairro.
+ */
+export function isMarginShort(business: { marginShort?: boolean; templateId: string }): boolean {
+  return business.marginShort ?? business.templateId === "mercado";
+}

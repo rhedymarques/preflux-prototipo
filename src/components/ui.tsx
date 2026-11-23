@@ -133,18 +133,22 @@ export function DiagnosisBadge({
   templateId,
   level,
   lowHistory,
+  marginShort,
 }: {
   templateId: string;
   level: StatusLevel;
   lowHistory?: boolean;
+  /** Causa-raiz de margem (ver `isMarginShort`); ausente = perfil do segmento. */
+  marginShort?: boolean;
 }) {
+  const margin = marginShort ?? templateId === "mercado";
   const label = lowHistory
     ? "Diagnóstico: pouco histórico · incerteza alta"
     : level === "positive"
       ? templateId === "loja"
         ? "Diagnóstico: caixa saudável · capital em estoque"
         : "Diagnóstico: fluxo positivo no período"
-      : templateId === "mercado"
+      : margin
         ? "Diagnóstico: saída concentrada e margem curta"
         : "Diagnóstico: descasamento de prazo (timing)";
 

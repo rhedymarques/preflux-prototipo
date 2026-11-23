@@ -6,7 +6,7 @@ import {
   type OptionId,
 } from "../data/mockData";
 import type { CustomProfile } from "./customBusiness";
-import { summarize } from "./forecast";
+import { isMarginShort, summarize } from "./forecast";
 import {
   formatBRL,
   formatLongDate,
@@ -42,7 +42,7 @@ function resolveDiagnosisSummary(business: Business): {
         "Negócio com menos de 6 meses de histórico próprio. A projeção utiliza sazonalidade do ramo com faixa de incerteza ampliada.",
     };
   }
-  if (business.templateId === "mercado") {
+  if (isMarginShort(business)) {
     return {
       causeLabel: "Pressão de margem e saídas concentradas",
       explanation:
