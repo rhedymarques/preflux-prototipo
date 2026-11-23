@@ -1,6 +1,6 @@
 # Preflux — Protótipo Interativo de Previsão de Caixa
 
-Protótipo acadêmico de alta fidelidade (**UFSCar Labs · Inovathon**) da **Preflux**, startup independente de previsão de fluxo de caixa e apoio à decisão para pequenos negócios brasileiros (bares e restaurantes, lojas de varejo, mercados de bairro e alimentação).
+Protótipo acadêmico de alta fidelidade (**projeto da disciplina de Empreendedorismo**, a partir de um conceito do Inovathon) da **Preflux**, startup independente de previsão de fluxo de caixa e apoio à decisão para pequenos negócios brasileiros (bares e restaurantes, lojas de varejo, mercados de bairro e alimentação).
 
 > **Aviso de transparência:** Demonstração com dados sintéticos. Os quatro negócios de exemplo usam uma data de referência fixa (15/09/2026); o negócio criado no onboarding ("Meu negócio") usa a data real do dispositivo, com vendas simuladas a partir do faturamento informado. Nenhuma ação financeira, contratação de crédito, antecipação de recebíveis ou integração bancária real é executada.
 
@@ -124,10 +124,8 @@ pnpm build:single
 
 ---
 
-## Equipe · UFSCar Labs
+## Equipe · Projeto da disciplina de Empreendedorismo
 
 - **Rhédy Marques**
-- **Christian Hugo Cavalcante dos Santos**
 - **Otávio Martinez**
-- **Matheus Oliveira**
 
