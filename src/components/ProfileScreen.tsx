@@ -53,7 +53,10 @@ interface ProfileProps {
   customProfile: CustomProfile | null;
   onBack: () => void;
   /** `balanceTyped`: o lojista digitou o saldo (vale como saldo de agora, ancorado pelo App). */
-  onUpdateProfile: (profile: CustomProfile, opts?: { balanceTyped?: boolean }) => void;
+  onUpdateProfile: (
+    profile: CustomProfile,
+    opts?: { balanceTyped?: boolean; statement?: { balance: number; asOf: string | null } },
+  ) => void;
   onResetData: () => void;
   /** Diário de previsões do negócio próprio (mantido pelo App). */
   forecastLog?: ForecastSnapshot[];
@@ -173,7 +176,18 @@ export function ProfileScreen({
       encumberedReceivablesPct: customProfile?.encumberedReceivablesPct ?? 0,
       bills: merged,
     };
-    onUpdateProfile(nextProfile);
+    onUpdateProfile(
+      nextProfile,
+      res.ledgerBalance !== null
+        ? {
+            statement: {
+              balance: res.ledgerBalance,
+              // O extrato de exemplo é fictício: a data dele não vale como data do saldo.
+              asOf: text === SAMPLE_OFX_STATEMENT ? null : res.ledgerBalanceDate,
+            },
+          }
+        : undefined,
+    );
     window.setTimeout(() => setCsvStatusMsg(null), 7000);
   };
 

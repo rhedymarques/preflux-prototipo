@@ -1,5 +1,6 @@
 import { buildCustomBusiness, type CustomProfile } from "./customBusiness";
 import { applyLedger, type LedgerEntry, type PaidRecord } from "./ledger";
+import { isoAddDays } from "../data/mockData";
 
 /**
  * Saldo digitado pelo lojista = saldo de agora, já com o que entrou e saiu hoje.
@@ -23,4 +24,25 @@ export function anchorTypedBalance(
     applyLedger(built.business, built.data, entries, paid).data.currentBalance -
     built.data.currentBalance;
   return { ...probe, initialBalance: Math.round((profile.initialBalance - offset) * 100) / 100 };
+}
+
+/**
+ * Saldo vindo do extrato (.OFX): vale para o FIM do dia `asOf` (`<DTASOF>`), já com tudo o que
+ * aconteceu nele. Antes, a data do saldo virava "hoje" qualquer que fosse a do extrato: num extrato
+ * de hoje, o que já tinha sido lançado à mão hoje contava duas vezes; num extrato de dias atrás,
+ * os lançamentos entre ele e hoje deixavam de contar.
+ * - extrato de dias atrás: a data do saldo é o dia seguinte ao extrato, e os lançamentos dali em
+ *   diante entram por cima (regra do motor);
+ * - extrato de hoje, ou sem data: é o saldo de agora, ancorado como um saldo digitado.
+ */
+export function anchorStatementBalance(
+  profile: CustomProfile,
+  balance: number,
+  asOf: string | null | undefined,
+  entries: LedgerEntry[],
+  paid: PaidRecord[],
+  today: string,
+): CustomProfile {
+  if (asOf && asOf < today) return { ...profile, initialBalance: balance, balanceDate: isoAddDays(asOf, 1) };
+  return anchorTypedBalance({ ...profile, initialBalance: balance }, entries, paid, today);
 }

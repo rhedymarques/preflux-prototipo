@@ -58,7 +58,8 @@ export function Onboarding({
   onSkip,
   initialProfile,
 }: {
-  onComplete: (profile: CustomProfile) => void;
+  /** `statementAsOf`: o saldo veio do extrato e não foi alterado; é a data a que ele se refere. */
+  onComplete: (profile: CustomProfile, opts?: { statementAsOf?: string }) => void;
   onSkip: () => void;
   initialProfile?: CustomProfile | null;
 }) {
@@ -75,6 +76,10 @@ export function Onboarding({
   );
 
   // Resultado da última importação: totais diários (para o modelo) e linhas (para o Caixa).
+  // Saldo preenchido pelo extrato: se o lojista não mexer nele, vale para a data do extrato.
+  const [statementBalance, setStatementBalance] = useState<{ text: string; asOf: string | null } | null>(
+    null,
+  );
   const [imported, setImported] = useState<
     Pick<CustomProfile, "dailyHistory" | "importedTransactions" | "importedBillKeys" | "historyDays">
   >({
@@ -137,7 +142,13 @@ export function Onboarding({
       historyDays: Math.max(14, res.historyDaysObserved),
     });
     if (res.ledgerBalance !== null) {
-      setInitialBalanceText(formatBRL(res.ledgerBalance).replace("R$ ", ""));
+      const balanceText = formatBRL(res.ledgerBalance).replace("R$ ", "");
+      setInitialBalanceText(balanceText);
+      // O extrato de exemplo é fictício: a data dele não vale como data do saldo.
+      setStatementBalance({
+        text: balanceText,
+        asOf: text === SAMPLE_OFX_STATEMENT ? null : res.ledgerBalanceDate,
+      });
     }
     if (res.estimatedMonthlySales > 0) {
       setMonthlySalesText(formatBRL(res.estimatedMonthlySales).replace("R$ ", ""));
@@ -228,7 +239,13 @@ export function Onboarding({
       setNameError(true);
       return;
     }
-    if (step === steps) onComplete(profile);
+    if (step === steps)
+      onComplete(
+        profile,
+        statementBalance && statementBalance.text === initialBalanceText && statementBalance.asOf
+          ? { statementAsOf: statementBalance.asOf }
+          : undefined,
+      );
     else setStep((s) => s + 1);
   };
 

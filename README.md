@@ -96,10 +96,10 @@ Todos os comandos abaixo foram verificados e devem rodar com código `0`:
 # Verificar tipagem TypeScript
 pnpm typecheck
 
-# Executar testes automatizados do frontend, motor, Relatório Executivo PDF, atalhos, curva do servidor, premissas compartilhadas, calendário bancário, data real, saldo negativo, datas inválidas, backup, diário de previsões e saldo digitado (34 testes)
+# Executar testes automatizados do frontend, motor, Relatório Executivo PDF, atalhos, curva do servidor, premissas compartilhadas, calendário bancário, data real, saldo negativo, datas inválidas, backup, diário de previsões, saldo digitado e saldo do extrato (35 testes)
 pnpm test
 
-# Executar testes automatizados do backend FastAPI (24 suítes: validação de entrada, nível do fluxo pelo extrato, relatório de premissas, exclusão completa da conta, backtest sem vazamento do futuro, proteção do login e configuração de produção, mescla do caixa entre dois aparelhos, margem informada pelo lojista, paridade do motor e do caixa com o app, calendário para qualquer ano, importação de extrato, data do cliente validada, premissas de custo compartilhadas com o frontend, FEBRABAN, OFX, Auth RLS, Walk-Forward + Monte Carlo 2000, LLM Zero-PII/Guardrails, Alertas WhatsApp e Aferição D+15)
+# Executar testes automatizados do backend FastAPI (25 suítes: data do saldo do extrato, validação de entrada, nível do fluxo pelo extrato, relatório de premissas, exclusão completa da conta, backtest sem vazamento do futuro, proteção do login e configuração de produção, mescla do caixa entre dois aparelhos, margem informada pelo lojista, paridade do motor e do caixa com o app, calendário para qualquer ano, importação de extrato, data do cliente validada, premissas de custo compartilhadas com o frontend, FEBRABAN, OFX, Auth RLS, Walk-Forward + Monte Carlo 2000, LLM Zero-PII/Guardrails, Alertas WhatsApp e Aferição D+15)
 pnpm test:api
 
 # Executar jobs agendados via CLI (Alertas Matinais WhatsApp e Aferição D+15 do Data Flywheel)

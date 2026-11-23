@@ -1217,3 +1217,38 @@ test("Saldo digitado no Perfil: vira o saldo de agora, sem contar duas vezes o q
   // Saldo negativo (cheque especial) também.
   assert.equal(current(anchorTypedBalance({ ...profile, initialBalance: -400 }, entries, [], today)), -400);
 });
+
+test("Saldo do extrato (.OFX): vale para a data do extrato, sem perder nem duplicar lançamentos", async () => {
+  const { anchorStatementBalance } = await import("../src/lib/balanceAnchor.ts");
+  const { parseCustomOFX, SAMPLE_OFX_STATEMENT } = await import("../src/lib/ofxParser.ts");
+  const parsed = parseCustomOFX(SAMPLE_OFX_STATEMENT, "itau.ofx");
+  assert.equal(parsed.ledgerBalanceDate, "2026-09-15", "data lida do <DTASOF>");
+  assert.equal(parseCustomOFX(SAMPLE_OFX_STATEMENT.replace(/<DTASOF>\d+/, ""), "x.ofx").ledgerBalanceDate, null);
+
+  const today = "2026-11-20";
+  const profile = {
+    name: "Bar Teste", segment: "Bar e restaurante" as const, tenure: "Mais de 2 anos" as const,
+    source: "file" as const, bills: [], initialBalance: 1000, balanceDate: "2026-11-01", monthlySales: 40000,
+  };
+  const sale = (id: string, date: string, amount: number): LedgerEntry => ({
+    id, businessId: "custom", kind: "in", amount, date, description: "Venda", category: "Vendas",
+    payment: "Pix", installments: 1, future: false,
+  });
+  // Venda no dia do extrato (já está no saldo do banco), uma depois dele e uma hoje.
+  const entries = [sale("custom-manual-1", "2026-11-17", 300), sale("custom-manual-2", "2026-11-18", 200), sale("custom-manual-3", today, 50)];
+  const current = (p: typeof profile) => {
+    const b = buildCustomBusiness(p, null, today);
+    return applyLedger(b.business, b.data, entries, []).data.currentBalance;
+  };
+
+  // Extrato de 17/11 com R$ 5.000: entram por cima só as vendas de 18/11 e de hoje.
+  const past = anchorStatementBalance(profile, 5000, "2026-11-17", entries, [], today);
+  assert.equal(past.balanceDate, "2026-11-18");
+  assert.equal(current(past), 5000 + 200 + 50);
+  // Extrato de hoje: é o saldo de agora (a venda de hoje já está dentro).
+  const now = anchorStatementBalance(profile, 5000, today, entries, [], today);
+  assert.equal(now.balanceDate, today);
+  assert.equal(current(now), 5000);
+  // Sem data no arquivo: tratado como saldo de agora.
+  assert.equal(current(anchorStatementBalance(profile, 5000, null, entries, [], today)), 5000);
+});

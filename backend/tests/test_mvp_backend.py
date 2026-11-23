@@ -16,7 +16,7 @@ import time
 import unittest
 from datetime import date, timedelta
 
-from backend.calendar_br import build_regime_bills, is_business_day, next_business_day, nth_business_day
+from backend.calendar_br import build_regime_bills, current_reference_date, is_business_day, next_business_day, nth_business_day
 from backend.db import (
     create_otp_code,
     get_company_state,
@@ -256,6 +256,12 @@ class TestPrefluxMvpBackend(unittest.TestCase):
         )
         self.assertTrue(ofx_res["ok"])
         self.assertAlmostEqual(ofx_res["company"]["initialBalance"], 6420.75)
+        # O saldo vale para o fim de 15/09 (DTASOF): a data do saldo é o dia seguinte, limitada a hoje.
+        self.assertEqual(ofx_res["parsed"]["ledgerBalanceDate"], "2026-09-15")
+        self.assertEqual(
+            ofx_res["company"]["balanceDate"],
+            min(date(2026, 9, 16), current_reference_date()).isoformat(),
+        )
 
         out_res = record_action_outcome(
             OutcomeCreate(
@@ -1172,6 +1178,27 @@ class TestPrefluxMvpBackend(unittest.TestCase):
         self.assertEqual(LedgerEntryCreate(**good).date, "2026-11-12")
         self.assertIsNone(LedgerEntryCreate(**{k: v for k, v in good.items() if k != "date"}).date)
         self.assertEqual(LedgerEntryCreate(**{**good, "future": True, "dueDate": "2026-12-01", "installments": 12}).installments, 12)
+
+    def test_statement_balance_date_follows_dtasof(self) -> None:
+        """O saldo do extrato vale para o fim do dia do <DTASOF>, não para "hoje" à força."""
+        from backend.app import _statement_balance_date
+
+        old = os.environ.get("PREFLUX_REFERENCE_DATE")
+        os.environ["PREFLUX_REFERENCE_DATE"] = "2026-11-20"
+        try:
+            self.assertEqual(_statement_balance_date("2026-11-17"), "2026-11-18")
+            self.assertEqual(_statement_balance_date("2026-11-19"), "2026-11-20")
+            self.assertEqual(_statement_balance_date("2026-11-20"), "2026-11-20", "extrato de hoje: hoje")
+            self.assertEqual(_statement_balance_date(None), "2026-11-20")
+            self.assertEqual(_statement_balance_date("lixo"), "2026-11-20")
+        finally:
+            if old is None:
+                os.environ.pop("PREFLUX_REFERENCE_DATE", None)
+            else:
+                os.environ["PREFLUX_REFERENCE_DATE"] = old
+        no_date = SAMPLE_OFX.replace("<DTASOF>20260915180000", "")
+        self.assertIsNone(parse_ofx(no_date, "x.ofx")["ledgerBalanceDate"])
+
 
 if __name__ == "__main__":
     unittest.main()

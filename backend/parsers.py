@@ -153,6 +153,7 @@ def parse_ofx(content: str, file_name: str = "extrato.ofx") -> Dict[str, Any]:
     acct_id = _extract_ofx_tag(content, "ACCTID") or "CONTA-PJ"
 
     ledger_bal_val: Optional[float] = None
+    ledger_bal_date: Optional[str] = None
     ledger_match = re.search(
         r"<LEDGERBAL>(.*?)(?:</LEDGERBAL>|<AVAILBAL>|</STMTRS>|$)",
         content,
@@ -162,6 +163,14 @@ def parse_ofx(content: str, file_name: str = "extrato.ofx") -> Dict[str, Any]:
         balamt_raw = _extract_ofx_tag(ledger_match.group(1), "BALAMT")
         if balamt_raw is not None:
             ledger_bal_val = parse_Numeric_brl(balamt_raw)
+        # Dia a que o saldo se refere (<DTASOF>), para a data do saldo não virar "hoje" à força.
+        asof_raw = _extract_ofx_tag(ledger_match.group(1), "DTASOF") or ""
+        asof_m = re.match(r"(\d{4})(\d{2})(\d{2})", asof_raw)
+        if asof_m:
+            try:
+                ledger_bal_date = date(int(asof_m.group(1)), int(asof_m.group(2)), int(asof_m.group(3))).isoformat()
+            except ValueError:
+                ledger_bal_date = None
 
     # Extrai blocos <STMTTRN>
     trn_blocks = re.findall(
@@ -259,6 +268,7 @@ def parse_ofx(content: str, file_name: str = "extrato.ofx") -> Dict[str, Any]:
         "bankId": bank_id,
         "accountId": acct_id[-4:] if len(acct_id) >= 4 else acct_id,
         "ledgerBalance": round(ledger_bal_val, 2) if ledger_bal_val is not None else None,
+        "ledgerBalanceDate": ledger_bal_date,
         "totalRows": len(trn_blocks),
         "validRows": len(transactions),
         "historyDaysObserved": len(unique_dates),

@@ -62,7 +62,10 @@ import {
 import { HOTKEY_HELP, isTypingTarget, resolveHotkey } from "./lib/hotkeys";
 import { wipeBrowserData } from "./lib/lgpd";
 import { FORECAST_LOG_KEY, parseForecastLog, recordSnapshot } from "./lib/forecastLog";
-import { anchorTypedBalance as anchorTypedBalanceTo } from "./lib/balanceAnchor";
+import {
+  anchorStatementBalance,
+  anchorTypedBalance as anchorTypedBalanceTo,
+} from "./lib/balanceAnchor";
 import {
   EMPTY_PENDING,
   adoptMerged,
@@ -460,10 +463,28 @@ export default function App() {
   const anchorTypedBalance = (profile: CustomProfile) =>
     anchorTypedBalanceTo(profile, entries, paid, realToday);
 
-  const updateBusinessProfile = (rawProfile: CustomProfile, opts?: { balanceTyped?: boolean }) => {
-    const nextProfile = opts?.balanceTyped
-      ? anchorTypedBalance(rawProfile)
-      : withBalanceDate(rawProfile, customProfile);
+  /** Perfil vindo do cadastro: saldo do extrato (não alterado) vale para a data do extrato. */
+  const anchorOnboardingProfile = (profile: CustomProfile, opts?: { statementAsOf?: string }) =>
+    opts?.statementAsOf && profile.initialBalance !== undefined
+      ? anchorStatementBalance(profile, profile.initialBalance, opts.statementAsOf, entries, paid, realToday)
+      : anchorTypedBalance(profile);
+
+  const updateBusinessProfile = (
+    rawProfile: CustomProfile,
+    opts?: { balanceTyped?: boolean; statement?: { balance: number; asOf: string | null } },
+  ) => {
+    const nextProfile = opts?.statement
+      ? anchorStatementBalance(
+          rawProfile,
+          opts.statement.balance,
+          opts.statement.asOf,
+          entries,
+          paid,
+          realToday,
+        )
+      : opts?.balanceTyped
+        ? anchorTypedBalance(rawProfile)
+        : withBalanceDate(rawProfile, customProfile);
     setCustomProfile(nextProfile);
     void syncCompanyToBackend(nextProfile);
     setBusinessId("custom");
@@ -671,8 +692,8 @@ export default function App() {
             <Onboarding
               key={onboardingKey}
               initialProfile={customProfile}
-              onComplete={(profile) => {
-                const anchored = anchorTypedBalance(profile);
+              onComplete={(profile, opts) => {
+                const anchored = anchorOnboardingProfile(profile, opts);
                 setCustomProfile(anchored);
                 void syncCompanyToBackend(anchored);
                 setPaid((records) => records.filter((r) => r.businessId !== "custom"));
@@ -873,8 +894,8 @@ export default function App() {
                   <Onboarding
                     key={onboardingKey}
                     initialProfile={customProfile}
-                    onComplete={(profile) => {
-                      const anchored = anchorTypedBalance(profile);
+                    onComplete={(profile, opts) => {
+                      const anchored = anchorOnboardingProfile(profile, opts);
                       setCustomProfile(anchored);
                       void syncCompanyToBackend(anchored);
                       setPaid((records) => records.filter((r) => r.businessId !== "custom"));

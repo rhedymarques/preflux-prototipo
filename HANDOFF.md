@@ -367,8 +367,21 @@ Verificado:
 - "Apagar meus dados" não deixa lançamentos. Backup/restauração e "Restaurar exemplos" continuam corretos.
 - Larguras de 1366 a 390 px sem rolagem lateral. Varredura das telas sem avisos.
 
+5. **Data do saldo do extrato (.OFX)** (antes pendente):
+   - Importar o extrato definia o saldo pelo `LEDGERBAL`, mas carimbava a data como "hoje", fosse qual fosse a do arquivo. Num extrato de hoje, o que já tinha sido lançado à mão hoje contava duas vezes; num extrato de dias atrás, os lançamentos entre ele e hoje deixavam de contar.
+   - Agora o leitor guarda o `<DTASOF>` (`ledgerBalanceDate`, no app e no `backend/parsers.py`). `anchorStatementBalance` (`src/lib/balanceAnchor.ts`) trata o saldo como o fim do dia do extrato:
+     - extrato de dias atrás: a data do saldo é o dia seguinte, e os lançamentos dali em diante entram por cima;
+     - extrato de hoje, ou sem data: é o saldo de agora, ancorado como um saldo digitado.
+   - Vale no Perfil e no cadastro; no cadastro, só se o lojista não alterar o saldo preenchido pelo extrato. O extrato de exemplo embutido é fictício (15/09/2026) e continua valendo como saldo de hoje, para a demonstração não mostrar dois meses de contas vencidas.
+   - No servidor, `POST /api/import/ofx` grava `balanceDate` = dia seguinte ao `DTASOF`, limitado a hoje (`_statement_balance_date`). O app não usa esse endpoint: lê o extrato no navegador e sincroniza o perfil.
+   - Verificado com relógio em 20/11 e uma venda de R$ 50 lançada:
+     - extrato de hoje → saldo exatamente R$ 5.480 do arquivo (base R$ 5.430);
+     - extrato de 15/09 → base R$ 5.480 em 16/09 + a venda = R$ 5.530;
+     - cadastro com extrato real sem mexer no saldo → 16/09; alterando para 3.000 → hoje;
+     - extrato de exemplo → hoje.
+   - Testes no app e no servidor.
+
 Pendente:
-- Importar o OFX define o saldo pelo `LEDGERBAL` sem a ancoragem do item 3. Lançamentos manuais com a mesma data do extrato podem contar duas vezes (caso raro, não tratado).
 - O diário só mede o acerto se o lojista conferir o saldo; no piloto, combinar uma conferência semanal.
 
 ---
@@ -385,8 +398,8 @@ Todos os comandos abaixo devem passar com código de saída `0`:
 
 ```bash
 pnpm typecheck      # Verifica tipos TypeScript (tsc --noEmit)
-pnpm test           # Executa os 34 testes automatizados do frontend/motor/PDF/atalhos/paridade com o servidor/calendário/importação/mescla/LGPD/formas de pagamento/saldo negativo/datas inválidas/backup/diário de previsões/saldo digitado (tests/engine.test.ts)
-pnpm test:api       # Executa os 24 testes automatizados do backend FastAPI (backend/tests/test_mvp_backend.py)
+pnpm test           # Executa os 35 testes automatizados do frontend/motor/PDF/atalhos/paridade com o servidor/calendário/importação/mescla/LGPD/formas de pagamento/saldo negativo/datas inválidas/backup/diário de previsões/saldo digitado/saldo do extrato (tests/engine.test.ts)
+pnpm test:api       # Executa os 25 testes automatizados do backend FastAPI (backend/tests/test_mvp_backend.py)
 pnpm build          # Compila o bundle de produção em dist/ via Vite 8 (base: './')
 pnpm backtest --file extrato.ofx --segment "Bar e restaurante"   # Mede o acerto com dados reais (seção 3.13)
 pnpm build:single   # Executa vite build + scripts/build-single.mjs gerando preflux_app.html
