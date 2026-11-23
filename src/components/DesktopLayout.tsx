@@ -485,7 +485,7 @@ export function DesktopLayout({
 
           <div className="flex shrink-0 items-center gap-3">
             {/* Indicador de Saúde do Caixa */}
-            <div className="hidden items-center gap-2 whitespace-nowrap rounded-full border border-line bg-surface px-3 py-1.5 text-xs md:flex">
+            <div className="hidden items-center gap-2 whitespace-nowrap rounded-full border border-line bg-surface px-3 py-1.5 text-xs lg:flex">
               <span className="text-muted">Status do Caixa:</span>
               <span
                 className={`font-semibold ${

@@ -338,7 +338,51 @@ Limites do piloto pelo arquivo (dizer ao lojista):
 
 5. **Moldura de celular no monitor com cabeçalhos espremidos (`index.css`, `PrefluxHome.tsx`)**: a moldura já ignorava `md:/lg:/xl:`, mas não `sm:` (≥ 640 px da *janela*). Dentro dela, os cabeçalhos de Início e Previsão (`sm:flex-row`) ficavam lado a lado em 390 px. Um nome longo como "… Beach Club" jogava o cartão do negócio para fora da tela, e o seletor 30/60 dias encavalava no PDF. Agora `sm:` também vale só fora da moldura. O botão PDF da Previsão, que era `hidden sm:inline-flex`, fica sempre visível (cabe até em 320 px, sem rolagem lateral). Conferido na moldura: as 4 abas (exemplo e negócio próprio), Perfil/Backup, cadastro e folha de lançamento dentro da moldura. O desktop segue com o cabeçalho em linha.
 
-Pendente, já existia antes: forçar o modo desktop numa tela estreita (390 a 768 px) gera rolagem horizontal pela barra do topo. Ao abrir no celular ou tablet o app usa a moldura, e lá não há rolagem.
+Resolvido na seção 3.18: forçar o modo desktop numa tela estreita gerava rolagem horizontal.
+
+### 3.18. Diário de Previsões (Acerto Medido no Piloto) e Dois Bugs de Saldo
+Objetivo: medir o acerto da previsão com os dados reais do piloto sem planilha manual, a pendência que mais pesa no pitch.
+
+1. **Diário de previsões (`src/lib/forecastLog.ts`, efeito em `App.tsx`, cartão "Acerto da previsão" no Perfil)**:
+   - Em cada dia em que o negócio próprio é aberto, guarda um retrato em `preflux-forecast-log`: o saldo do dia, se ele foi **conferido** naquele dia e o previsto (central, mínimo e máximo) para D+7, D+15 e D+30.
+   - Conferido = `business.balanceDate === hoje`, ou seja, o lojista digitou o saldo do banco ou importou o extrato no dia. Um dia tem um retrato só, o último estado visto. O diário guarda até 400 dias, mantém a ordem mesmo com relógio que volta e ignora os exemplos (data fixa).
+   - `evaluateForecastLog` compara cada previsão com o saldo **conferido** na data prevista. Mostra erro médio em R$, % dentro da faixa e nº de comparações, mais a referência simples "o saldo fica igual ao do dia".
+   - Saldos não conferidos ficam de fora. Num teste, uma venda lançada sem as despesas dava um "saldo real" de R$ 9.500 contra R$ 783 previstos: acerto falso.
+   - Exporta CSV (`preflux-diario-de-previsoes.csv`) e entra no backup (`BACKUP_KEYS`). O estado fica no App e chega ao Perfil por prop, então a comparação aparece na hora em que o saldo é conferido.
+2. **Bug (introduzido na seção 3.17): "Apagar meus dados" não apagava o caixa.** `wipeAllData` chamava `resetAllData`, que passou a preservar "Meu negócio". O navegador era limpo, mas os lançamentos na memória eram gravados de novo. Confirmado na `main`: um lançamento de R$ 350 sobrevivia. Agora `wipeAllData` zera todo o estado (lançamentos, baixas, pendências, perfil, diário).
+3. **Bug (antigo): editar o Perfil deslocava o saldo.**
+   - O campo "Saldo hoje" mostra o saldo de agora (com os lançamentos desde a data do saldo), mas salvar gravava esse número como saldo-base. Editar só o nome já fazia os lançamentos do dia contarem duas vezes.
+   - Digitar o saldo do banco à tarde, com a venda da manhã já dentro dele, dava a venda a mais.
+   - Agora, sem tocar no campo, saldo e data ficam como estão.
+   - Valor digitado = saldo de agora: `anchorTypedBalance` (`src/lib/balanceAnchor.ts`) desconta o que já foi lançado hoje, medido pelo próprio `applyLedger`, que é linear no saldo-base. Assim o saldo de hoje fica exatamente o digitado. Vale para o Perfil e para o cadastro refeito.
+   - A regra do motor (lançamentos do dia do saldo entram por cima, igual ao servidor) não mudou. O App passou a enviar ao servidor o perfil já ancorado; antes o Perfil enviava a versão sem ajuste.
+4. **Modo desktop em tela estreita**: abaixo de 768 px a barra lateral fixa (256 px) não cabe. Agora o app usa o layout de celular nessas larguras, sem apagar a preferência salva, e esconde o botão de alternar. O selo "Status do Caixa" só aparece a partir de 1024 px (estourava 15 px em 768).
+
+Verificado:
+- Novos testes: diário (retratos, só saldos conferidos, relógio que volta, CSV) e saldo digitado (base ancorada, saldo negativo).
+- Navegador com relógio simulado:
+  - dia 1 cadastra; dia 8 lança uma venda (sem comparação) e digita R$ 900, e o saldo fica R$ 900, conferido, com a comparação na hora;
+  - editar só o nome não muda o saldo nem marca conferido;
+  - exemplos não gravam no diário; o diário vai no backup e no CSV.
+- "Apagar meus dados" não deixa lançamentos. Backup/restauração e "Restaurar exemplos" continuam corretos.
+- Larguras de 1366 a 390 px sem rolagem lateral. Varredura das telas sem avisos.
+
+5. **Data do saldo do extrato (.OFX)** (antes pendente):
+   - Importar o extrato definia o saldo pelo `LEDGERBAL`, mas carimbava a data como "hoje", fosse qual fosse a do arquivo. Num extrato de hoje, o que já tinha sido lançado à mão hoje contava duas vezes; num extrato de dias atrás, os lançamentos entre ele e hoje deixavam de contar.
+   - Agora o leitor guarda o `<DTASOF>` (`ledgerBalanceDate`, no app e no `backend/parsers.py`). `anchorStatementBalance` (`src/lib/balanceAnchor.ts`) trata o saldo como o fim do dia do extrato:
+     - extrato de dias atrás: a data do saldo é o dia seguinte, e os lançamentos dali em diante entram por cima;
+     - extrato de hoje, ou sem data: é o saldo de agora, ancorado como um saldo digitado.
+   - Vale no Perfil e no cadastro; no cadastro, só se o lojista não alterar o saldo preenchido pelo extrato. O extrato de exemplo embutido é fictício (15/09/2026) e continua valendo como saldo de hoje, para a demonstração não mostrar dois meses de contas vencidas.
+   - No servidor, `POST /api/import/ofx` grava `balanceDate` = dia seguinte ao `DTASOF`, limitado a hoje (`_statement_balance_date`). O app não usa esse endpoint: lê o extrato no navegador e sincroniza o perfil.
+   - Verificado com relógio em 20/11 e uma venda de R$ 50 lançada:
+     - extrato de hoje → saldo exatamente R$ 5.480 do arquivo (base R$ 5.430);
+     - extrato de 15/09 → base R$ 5.480 em 16/09 + a venda = R$ 5.530;
+     - cadastro com extrato real sem mexer no saldo → 16/09; alterando para 3.000 → hoje;
+     - extrato de exemplo → hoje.
+   - Testes no app e no servidor.
+
+Pendente:
+- O diário só mede o acerto se o lojista conferir o saldo; no piloto, combinar uma conferência semanal.
 
 ---
 
@@ -354,8 +398,8 @@ Todos os comandos abaixo devem passar com código de saída `0`:
 
 ```bash
 pnpm typecheck      # Verifica tipos TypeScript (tsc --noEmit)
-pnpm test           # Executa os 32 testes automatizados do frontend/motor/PDF/atalhos/paridade com o servidor/calendário/importação/mescla/LGPD/formas de pagamento/saldo negativo/datas inválidas/backup (tests/engine.test.ts)
-pnpm test:api       # Executa os 24 testes automatizados do backend FastAPI (backend/tests/test_mvp_backend.py)
+pnpm test           # Executa os 35 testes automatizados do frontend/motor/PDF/atalhos/paridade com o servidor/calendário/importação/mescla/LGPD/formas de pagamento/saldo negativo/datas inválidas/backup/diário de previsões/saldo digitado/saldo do extrato (tests/engine.test.ts)
+pnpm test:api       # Executa os 25 testes automatizados do backend FastAPI (backend/tests/test_mvp_backend.py)
 pnpm build          # Compila o bundle de produção em dist/ via Vite 8 (base: './')
 pnpm backtest --file extrato.ofx --segment "Bar e restaurante"   # Mede o acerto com dados reais (seção 3.13)
 pnpm build:single   # Executa vite build + scripts/build-single.mjs gerando preflux_app.html

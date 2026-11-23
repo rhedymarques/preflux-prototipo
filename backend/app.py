@@ -16,7 +16,7 @@ import os
 import smtplib
 import time
 from email.message import EmailMessage
-from datetime import date
+from datetime import date, timedelta
 import uuid
 from typing import Any, Callable, Dict, List, Literal, Optional
 
@@ -552,6 +552,18 @@ def delete_account(ctx: Dict[str, str] = Depends(require_auth)) -> Dict[str, Any
 # =============================================================================
 # Rotas de Ingestão (.OFX e .CSV) com Conciliação Anti-Dupla-Contagem
 # =============================================================================
+def _statement_balance_date(as_of: Optional[str]) -> str:
+    """O saldo do extrato vale para o fim do dia `as_of`: a data do saldo é o dia seguinte (os
+    lançamentos dali em diante entram por cima), limitada a hoje. Mesma regra do app
+    (`anchorStatementBalance`); sem data no arquivo, vale hoje."""
+    today = current_reference_date()
+    try:
+        nxt = date.fromisoformat(str(as_of)[:10]) + timedelta(days=1) if as_of else today
+    except ValueError:
+        nxt = today
+    return min(nxt, today).isoformat()
+
+
 @app.post("/api/import/ofx")
 def import_ofx_statement(
     body: FileImportRequest,
@@ -574,6 +586,7 @@ def import_ofx_statement(
             }
             if parsed.get("ledgerBalance") is not None:
                 update_payload["initialBalance"] = parsed["ledgerBalance"]
+                update_payload["balanceDate"] = _statement_balance_date(parsed.get("ledgerBalanceDate"))
             if parsed.get("estimatedMonthlySales", 0) > 0:
                 update_payload["monthlySales"] = parsed["estimatedMonthlySales"]
             if parsed.get("bills"):

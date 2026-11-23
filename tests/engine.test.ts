@@ -1136,3 +1136,119 @@ test("Backup do piloto: salva e restaura os dados do navegador e recusa arquivos
   assert.equal(backupFileName("Quiosque Açaí & Cia", new Date(2026, 10, 13, 12)), "preflux-backup-quiosque-acai-cia-2026-11-13.json");
   assert.equal(backupFileName(null, new Date(2026, 10, 13, 12)), "preflux-backup-meu-negocio-2026-11-13.json");
 });
+
+test("Diário de previsões: guarda um retrato por dia e mede o acerto só com saldos conferidos", async () => {
+  const { recordSnapshot, evaluateForecastLog, parseForecastLog, forecastLogCsv } = await import("../src/lib/forecastLog.ts");
+  const curve = (today: string, base: number) =>
+    Array.from({ length: 60 }, (_, i) => {
+      const date = isoAddDays(today, i + 1);
+      const central = base + (i + 1) * 100;
+      return { date, central, lower: central - 500, upper: central + 500 };
+    });
+  const snap = (log: any[], today: string, balance: number, confirmed: boolean) =>
+    recordSnapshot(log, { today, balance, confirmed, forecast: curve(today, balance) });
+  let log = snap([], "2026-11-01", 1000, true);
+  assert.equal(log.length, 1);
+  assert.deepEqual(log[0].targets.map((t) => [t.h, t.date, t.central]), [[7, "2026-11-08", 1700], [15, "2026-11-16", 2500], [30, "2026-12-01", 4000]]);
+  // Mesmo dia, mesmo estado: não regrava. Mesmo dia com lançamento novo: substitui.
+  assert.equal(snap(log, "2026-11-01", 1000, true), log);
+  log = snap(log, "2026-11-01", 1200, true);
+  assert.equal(log.length, 1);
+  assert.equal(log[0].balance, 1200);
+  assert.equal(evaluateForecastLog(log).length, 0, "sem data alvo alcançada, nada a comparar");
+
+  // 2026-11-08 sem conferir o saldo: o saldo calculado pelo app não conta como real.
+  log = snap(log, "2026-11-08", 9500, false);
+  assert.equal(evaluateForecastLog(log).length, 0, "saldo não conferido não entra na medição");
+  // No mesmo dia o lojista confere com o banco: 1.800 (previsto 1.900, faixa 1.400–2.400).
+  log = snap(log, "2026-11-08", 1800, true);
+  const [d7] = evaluateForecastLog(log);
+  assert.equal(d7.h, 7);
+  assert.equal(d7.n, 1);
+  assert.equal(d7.meanAbsError, 100);
+  assert.equal(d7.naiveMeanAbsError, 600, "saldo igual ao do dia: |1800 - 1200|");
+  assert.equal(d7.insideBand, 1);
+
+  // Relógio que volta atrás não bagunça a ordem.
+  log = snap(log, "2026-11-05", 1500, false);
+  assert.deepEqual(log.map((s) => s.date), ["2026-11-01", "2026-11-05", "2026-11-08"]);
+
+  // Leitura defensiva e CSV.
+  assert.deepEqual(parseForecastLog("lixo"), []);
+  assert.equal(parseForecastLog([...log, { date: "ontem", balance: 1, targets: [] }, { date: "2026-11-09", balance: "x", targets: [] }]).length, 3);
+  const csv = forecastLogCsv(log).split("\n");
+  assert.equal(csv[0], "data_previsao,saldo_no_dia,saldo_conferido,horizonte_dias,data_alvo,previsto_central,faixa_min,faixa_max,saldo_real_na_data");
+  assert.ok(csv.includes("2026-11-01,1200,sim,7,2026-11-08,1900,1400,2400,1800"));
+  assert.ok(csv.includes("2026-11-05,1500,nao,7,2026-11-12,2200,1700,2700,"));
+});
+
+test("Saldo digitado no Perfil: vira o saldo de agora, sem contar duas vezes o que já foi lançado hoje", async () => {
+  const { anchorTypedBalance } = await import("../src/lib/balanceAnchor.ts");
+  const today = "2026-11-09";
+  const profile = {
+    name: "Bar Teste",
+    segment: "Bar e restaurante" as const,
+    tenure: "Mais de 2 anos" as const,
+    source: "manual" as const,
+    bills: [{ id: "b1", label: "Aluguel", amount: 3000, day: 20 }],
+    initialBalance: 8000,
+    balanceDate: "2026-11-02",
+    monthlySales: 40000,
+  };
+  const sale = (id: string, date: string, amount: number): LedgerEntry => ({
+    id, businessId: "custom", kind: "in", amount, date, description: "Venda", category: "Vendas",
+    payment: "Pix", installments: 1, future: false,
+  });
+  const entries = [sale("custom-manual-1", "2026-11-05", 700), sale("custom-manual-2", today, 1500)];
+  const current = (p: typeof profile) => {
+    const b = buildCustomBusiness(p, null, today);
+    return applyLedger(b.business, b.data, entries, []).data.currentBalance;
+  };
+  assert.equal(current(profile), 8000 + 700 + 1500, "antes: saldo-base + o que foi lançado desde a data dele");
+
+  // O lojista confere no banco à tarde: R$ 900 (a venda de R$ 1.500 de hoje já está lá dentro).
+  const anchored = anchorTypedBalance({ ...profile, initialBalance: 900 }, entries, [], today);
+  assert.equal(anchored.balanceDate, today);
+  assert.equal(anchored.initialBalance, 900 - 1500);
+  assert.equal(current(anchored), 900, "o saldo de hoje é exatamente o digitado");
+
+  // Sem lançamentos hoje, a base é o próprio valor digitado.
+  assert.equal(anchorTypedBalance({ ...profile, initialBalance: 900 }, [entries[0]], [], today).initialBalance, 900);
+  // Saldo negativo (cheque especial) também.
+  assert.equal(current(anchorTypedBalance({ ...profile, initialBalance: -400 }, entries, [], today)), -400);
+});
+
+test("Saldo do extrato (.OFX): vale para a data do extrato, sem perder nem duplicar lançamentos", async () => {
+  const { anchorStatementBalance } = await import("../src/lib/balanceAnchor.ts");
+  const { parseCustomOFX, SAMPLE_OFX_STATEMENT } = await import("../src/lib/ofxParser.ts");
+  const parsed = parseCustomOFX(SAMPLE_OFX_STATEMENT, "itau.ofx");
+  assert.equal(parsed.ledgerBalanceDate, "2026-09-15", "data lida do <DTASOF>");
+  assert.equal(parseCustomOFX(SAMPLE_OFX_STATEMENT.replace(/<DTASOF>\d+/, ""), "x.ofx").ledgerBalanceDate, null);
+
+  const today = "2026-11-20";
+  const profile = {
+    name: "Bar Teste", segment: "Bar e restaurante" as const, tenure: "Mais de 2 anos" as const,
+    source: "file" as const, bills: [], initialBalance: 1000, balanceDate: "2026-11-01", monthlySales: 40000,
+  };
+  const sale = (id: string, date: string, amount: number): LedgerEntry => ({
+    id, businessId: "custom", kind: "in", amount, date, description: "Venda", category: "Vendas",
+    payment: "Pix", installments: 1, future: false,
+  });
+  // Venda no dia do extrato (já está no saldo do banco), uma depois dele e uma hoje.
+  const entries = [sale("custom-manual-1", "2026-11-17", 300), sale("custom-manual-2", "2026-11-18", 200), sale("custom-manual-3", today, 50)];
+  const current = (p: typeof profile) => {
+    const b = buildCustomBusiness(p, null, today);
+    return applyLedger(b.business, b.data, entries, []).data.currentBalance;
+  };
+
+  // Extrato de 17/11 com R$ 5.000: entram por cima só as vendas de 18/11 e de hoje.
+  const past = anchorStatementBalance(profile, 5000, "2026-11-17", entries, [], today);
+  assert.equal(past.balanceDate, "2026-11-18");
+  assert.equal(current(past), 5000 + 200 + 50);
+  // Extrato de hoje: é o saldo de agora (a venda de hoje já está dentro).
+  const now = anchorStatementBalance(profile, 5000, today, entries, [], today);
+  assert.equal(now.balanceDate, today);
+  assert.equal(current(now), 5000);
+  // Sem data no arquivo: tratado como saldo de agora.
+  assert.equal(current(anchorStatementBalance(profile, 5000, null, entries, [], today)), 5000);
+});

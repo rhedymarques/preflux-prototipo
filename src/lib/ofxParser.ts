@@ -15,6 +15,8 @@ export interface OfxParseResult {
   bankId: string;
   accountId: string;
   ledgerBalance: number | null;
+  /** Dia a que o saldo do extrato se refere (`<DTASOF>` do `<LEDGERBAL>`), AAAA-MM-DD. */
+  ledgerBalanceDate: string | null;
   totalRows: number;
   validRows: number;
   historyDaysObserved: number;
@@ -112,6 +114,7 @@ export function parseCustomOFX(content: string, fileName = "extrato.ofx"): OfxPa
     bankId: "",
     accountId: "",
     ledgerBalance: null,
+    ledgerBalanceDate: null,
     totalRows: 0,
     validRows: 0,
     historyDaysObserved: 0,
@@ -137,6 +140,7 @@ export function parseCustomOFX(content: string, fileName = "extrato.ofx"): OfxPa
   const accountId = rawAcct.length > 4 ? `***${rawAcct.slice(-4)}` : rawAcct;
 
   let ledgerBalance: number | null = null;
+  let ledgerBalanceDate: string | null = null;
   const ledgerBlockMatch = content.match(
     /<LEDGERBAL>([\s\S]*?)(?:<\/LEDGERBAL>|<AVAILBAL>|<\/STMTRS>|$)/i,
   );
@@ -144,6 +148,12 @@ export function parseCustomOFX(content: string, fileName = "extrato.ofx"): OfxPa
     const balRaw = extractOfxTag(ledgerBlockMatch[1], "BALAMT");
     if (balRaw !== null) {
       ledgerBalance = Math.round(parseSignedOfxAmount(balRaw) * 100) / 100;
+    }
+    const asOf = (extractOfxTag(ledgerBlockMatch[1], "DTASOF") || "").match(/^(\d{4})(\d{2})(\d{2})/);
+    if (asOf) {
+      const iso = `${asOf[1]}-${asOf[2]}-${asOf[3]}`;
+      const d = new Date(`${iso}T12:00:00Z`);
+      if (!Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === iso) ledgerBalanceDate = iso;
     }
   }
 
@@ -255,6 +265,7 @@ export function parseCustomOFX(content: string, fileName = "extrato.ofx"): OfxPa
     bankId,
     accountId,
     ledgerBalance,
+    ledgerBalanceDate,
     totalRows: blocks.length,
     validRows: sampleEntries.length,
     historyDaysObserved: uniqueDates.size,
