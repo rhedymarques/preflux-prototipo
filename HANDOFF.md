@@ -384,6 +384,41 @@ Verificado:
 Pendente:
 - O diário só mede o acerto se o lojista conferir o saldo; no piloto, combinar uma conferência semanal.
 
+
+### 3.19. Teste do Motor e de Todas as Funcionalidades para Entrega do MVP
+Teste de estresse do motor local, paridade com o motor do servidor, entradas extremas no servidor e a bateria completa de navegador e API.
+
+**Motor local (`buildCustomBusiness` + `applyLedger`), 41.760 combinações**:
+- Combina 5 segmentos × 3 tempos de operação × 8 datas difíceis (31/01, fim de fevereiro, ano bissexto, Sexta-feira Santa, Consciência Negra, véspera de Natal, 31/12, meio de mês) × saldos de −R$ 50 mil a R$ 1 milhão × vendas de R$ 1 mil a R$ 2 milhões × 0, 3 ou 10 contas (dias 29 e 31) × com e sem extrato × margem e regime.
+- Conferido: sem exceção, `NaN` ou texto quebrado; curva de 60 dias a partir de hoje; mínimo ≤ central ≤ máximo; saldo de hoje = informado; status coerente com a curva; uma única opção indicada.
+- A curva desloca exatamente com o saldo. Pix de hoje soma exatamente; crédito parcelado e boleto entram nas datas certas.
+
+**Paridade com o servidor, 60 perfis aleatórios**: curva central idêntica (diferença máxima R$ 0,00) e diagnóstico idêntico. O motor do servidor responde em 0,43 s em média (0,62 s no máximo), com 2.000 trajetórias.
+
+**Servidor com entradas extremas (96 casos)**: saldo −R$ 1 mi, vendas R$ 3 mi, 50 contas, extrato, lançamentos e datas difíceis. Sem exceção, `NaN` ou faixa fora de ordem; com margem travada, nunca recomenda antecipar nem promoção.
+
+**Corrigido**:
+1. **Diagnóstico de margem no negócio próprio.** O app decidia a causa só pelo segmento. Um bar com 15% de margem e caixa negativo recebia o selo "descasamento de prazo" e a sugestão de antecipar recebíveis (2.589 dos 41.760 casos), contrariando a regra do AGENTS.md.
+   - Agora `marginShort` (margem bruta ≤ 28% ou saídas fixas > 96% das vendas) é calculado como no servidor (`backend/engine.py`). Bloqueia a promoção, sugere ajustar despesas e explica por que antecipar não resolve.
+   - `isMarginShort` (`src/lib/forecast.ts`) é a regra única do selo, do relatório PDF e do registro de resultado. Nos exemplos, sem o campo, continua valendo o perfil do mercado.
+2. **Faixa de incerteza local desalinhada com a do servidor.** O app alargava pela antiguidade (1,3 / 1,0 / 0,8) e o servidor pelos dias de histórico (1,45 / 1,12 / 0,90). A mesma previsão ficava até 61% mais larga ou mais estreita ao entrar com login.
+   - Agora `coldStartDispersion` usa os estágios do servidor, com a calibração mantida (`BAND_CALIBRATION` 0,142).
+   - Largura média app/servidor entre 0,97 e 1,02 em todos os estágios (antes 0,98–1,64).
+
+**Bateria de navegador e API (sem problemas)**:
+- 4 exemplos × todas as telas × 1366/1920/1024 px;
+- negócio próprio com todas as funções (lançamentos, contas, filtros, busca, Perfil, CSV, OFX, PDF, login e curva do servidor);
+- celular, tablet e moldura;
+- sincronização com login, sem requisição recusada;
+- API com entradas inválidas (todas 422/400/401, nenhuma 500);
+- arquivo único: piloto, backup/restauração, diário, saldo digitado, extrato, apagar dados, "Restaurar exemplos";
+- moldura e larguras de 1366 a 390 px.
+
+**Limitações conhecidas (não alteradas, para não mudar a modelagem sem dado real)**:
+- "Recebíveis comprometidos" é aplicado nos dois motores como retenção proporcional de todas as vendas no cartão, sem teto. Com 50% comprometidos e margem baixa, dobrar as vendas piora o saldo previsto. O correto seria limitar ao saldo da dívida ou à agenda existente; calibrar com o piloto.
+- O formato da faixa difere um pouco: a do app é mais estreita nos primeiros dias (0,77× no dia 5) e levemente mais larga no fim (1,08× no dia 59), porque usa raiz do tempo e o servidor usa Monte Carlo. A média coincide.
+- Com margem curta e aperto, o app sugere "ajustar despesas" e o servidor costuma sugerir "renegociar com fornecedor". As duas são permitidas pela trava; a tela usa a do app.
+
 ---
 
 ## 4. Como Visualizar e Verificar o Projeto
@@ -398,7 +433,7 @@ Todos os comandos abaixo devem passar com código de saída `0`:
 
 ```bash
 pnpm typecheck      # Verifica tipos TypeScript (tsc --noEmit)
-pnpm test           # Executa os 35 testes automatizados do frontend/motor/PDF/atalhos/paridade com o servidor/calendário/importação/mescla/LGPD/formas de pagamento/saldo negativo/datas inválidas/backup/diário de previsões/saldo digitado/saldo do extrato (tests/engine.test.ts)
+pnpm test           # Executa os 37 testes automatizados do frontend/motor/PDF/atalhos/paridade com o servidor/calendário/importação/mescla/LGPD/formas de pagamento/saldo negativo/datas inválidas/backup/diário de previsões/saldo digitado/saldo do extrato/diagnóstico de margem/faixa de incerteza (tests/engine.test.ts)
 pnpm test:api       # Executa os 25 testes automatizados do backend FastAPI (backend/tests/test_mvp_backend.py)
 pnpm build          # Compila o bundle de produção em dist/ via Vite 8 (base: './')
 pnpm backtest --file extrato.ofx --segment "Bar e restaurante"   # Mede o acerto com dados reais (seção 3.13)
