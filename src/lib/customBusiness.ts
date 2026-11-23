@@ -20,7 +20,7 @@ import {
 } from "../data/mockData";
 import { formatBRL, formatShortDate } from "./format";
 import { genericStatus, levelOf, summarize } from "./forecast";
-import { baseDailySales, resolveCostStructure, segmentPrior } from "./segmentPriors";
+import { baseDailySales, DAYS_PER_MONTH, resolveCostStructure, segmentPrior } from "./segmentPriors";
 import { observedPaymentMix, simulationFromMix } from "./paymentMix";
 
 export const SEGMENTS = [
@@ -248,11 +248,22 @@ export function isUsableForecast(
   );
 }
 
-const sigmaByTenure: Record<CustomProfile["tenure"], number> = {
-  "Menos de 6 meses": 1.3,
-  "De 6 meses a 2 anos": 1,
-  "Mais de 2 anos": 0.8,
-};
+/**
+ * Largura da faixa conforme o histórico, nos mesmos estágios do servidor
+ * (`resolve_cold_start_stage` em backend/engine.py): até 14 dias de histórico +45%, até 90 dias
+ * +12%, depois −10%; negócio com menos de 6 meses e menos de 30 dias fica no estágio inicial.
+ * Antes o app alargava só pelo tempo de operação (1,3 / 1,0 / 0,8), e a mesma previsão mudava de
+ * largura quando o lojista entrava com login: até 61% mais larga para quem tem menos de 6 meses.
+ */
+export function coldStartDispersion(historyDays: number | undefined, tenure: CustomProfile["tenure"]): number {
+  // `int(historyDays or 14)` no servidor: ausente ou zero conta como 14.
+  let days = Math.max(0, Math.floor(historyDays || 14));
+  if (tenure === "Menos de 6 meses" && days < 30) days = Math.min(days, 14);
+  return days <= 14 ? 1.45 : days < 90 ? 1.12 : 0.9;
+}
+
+/** Converte a dispersão do segmento na largura da série local, calibrada com o Monte Carlo do servidor. */
+const BAND_CALIBRATION = 0.142;
 
 /**
  * Monta um negócio a partir do onboarding. O ritmo de vendas vem de negócios parecidos
@@ -304,8 +315,9 @@ export function buildCustomBusiness(
     monthStartDip: prior.monthStartDip,
     dailySales: baseDailySales(monthly, prior) * encumberedFactor,
     dailyCost: costs.dailyCost,
-    // 0,16 calibra a largura da faixa local com a que o Monte Carlo do servidor produz.
-    sigma: Math.round(monthly * prior.sigmaRatio * 0.16 * sigmaByTenure[profile.tenure]),
+    sigma: Math.round(
+      monthly * prior.sigmaRatio * BAND_CALIBRATION * coldStartDispersion(profile.historyDays, profile.tenure),
+    ),
     noise: 0,
     bankingCalendar: { cardShare: prior.cardShare },
     scheduled: bills.map((b) => ({
@@ -375,20 +387,29 @@ export function buildCustomBusiness(
         },
   ];
 
-  // Margem curta (a informada pelo lojista ou a do segmento) bloqueia promoção, como no backend.
+  // Causa-raiz de margem, com a mesma regra do servidor (backend/engine.py): margem bruta ≤ 28% ou
+  // saídas fixas acima de 96% das vendas. Bloqueia promoção e antecipação e prioriza despesas.
+  // Antes o app decidia só pelo segmento: um bar com 15% de margem e caixa negativo recebia o selo
+  // "descasamento de prazo" e a sugestão de antecipar recebíveis.
+  const structuralOutflow = totalBills + costs.dailyCost * DAYS_PER_MONTH;
+  const marginShort = costs.grossMargin <= 0.28 || structuralOutflow > monthly * 0.96;
   const promoBlockedReason =
     costs.grossMargin <= 0.28
       ? profile.grossMarginPct !== undefined
         ? `Com margem bruta de ${Math.round(costs.grossMargin * 100)}%, um desconto pode levar quase todo o lucro da venda e tirar mais dinheiro do caixa do que trazer.`
         : "Mercado de bairro trabalha com margem curta: um desconto pode levar quase todo o lucro da venda e tirar mais dinheiro do caixa do que trazer."
-      : lowHistory
-        ? "Seu negócio ainda tem pouco histórico de vendas. Sem esses dados, não dá para saber se a promoção traria clientes novos ou só reduziria o valor de cada venda."
-        : undefined;
+      : marginShort
+        ? "As despesas consomem quase tudo o que entra: um desconto tiraria ainda mais dinheiro do caixa do que traria."
+        : lowHistory
+          ? "Seu negócio ainda tem pouco histórico de vendas. Sem esses dados, não dá para saber se a promoção traria clientes novos ou só reduziria o valor de cada venda."
+          : undefined;
   const recommended: OptionId =
     level === "risk"
-      ? largest
-        ? "fornecedor"
-        : "antecipar"
+      ? marginShort
+        ? "gastos"
+        : largest
+          ? "fornecedor"
+          : "antecipar"
       : level === "attention"
         ? "gastos"
         : promoBlockedReason
@@ -403,7 +424,9 @@ export function buildCustomBusiness(
     manter: 0,
   };
   const whys: Record<OptionId, string> = {
-    antecipar: "Traz dinheiro rápido, mas tem custo de taxa e reduz as entradas do mês seguinte.",
+    antecipar: marginShort
+      ? "Com margem curta, antecipar só adia o aperto e ainda cobra taxa: o que falta é sobra, não prazo."
+      : "Traz dinheiro rápido, mas tem custo de taxa e reduz as entradas do mês seguinte.",
     pixParcelas: "O efeito é gradual: vale só para novas vendas.",
     promocao: "Pode trazer movimento, mas depende da resposta dos clientes.",
     fornecedor: largest
@@ -448,6 +471,7 @@ export function buildCustomBusiness(
     forecastSource: fromServer ? server!.source : undefined,
     today,
     balanceDate,
+    marginShort,
   };
   business.suggestion.headline = getOptionContent(recommended, business).title;
 

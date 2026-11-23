@@ -261,6 +261,7 @@ export function DashboardScreen({
             templateId={business.templateId}
             level={business.status.level}
             lowHistory={business.lowHistory}
+            marginShort={business.marginShort}
           />
         </section>
 

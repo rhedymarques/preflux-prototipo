@@ -1252,3 +1252,50 @@ test("Saldo do extrato (.OFX): vale para a data do extrato, sem perder nem dupli
   // Sem data no arquivo: tratado como saldo de agora.
   assert.equal(current(anchorStatementBalance(profile, 5000, null, entries, [], today)), 5000);
 });
+
+test("Diagnóstico de margem no negócio próprio: segue a margem real, como o servidor", async () => {
+  const { isMarginShort } = await import("../src/lib/forecast.ts");
+  const base = {
+    name: "Bar Teste", segment: "Bar e restaurante" as const, tenure: "Mais de 2 anos" as const,
+    source: "manual" as const, initialBalance: -20000, monthlySales: 30000,
+    bills: [{ id: "a", label: "Aluguel", amount: 4000, day: 5 }, { id: "f", label: "Fornecedor", amount: 9000, day: 10 }],
+  };
+  // Bar com margem de 15% e caixa negativo: é margem, não prazo.
+  const thin = buildCustomBusiness({ ...base, grossMarginPct: 15 }, null, "2026-11-20").business;
+  assert.equal(thin.marginShort, true);
+  assert.equal(isMarginShort(thin), true);
+  assert.notEqual(thin.status.level, "positive");
+  assert.equal(thin.suggestion.optionId, "gastos", "prioriza despesas, não antecipação");
+  assert.equal(thin.promotion.status, "blocked");
+  assert.match(thin.options.find((o) => o.id === "antecipar")!.why, /margem curta/);
+  // Mesmo bar com margem de 70%: o aperto é de prazo.
+  const wide = buildCustomBusiness({ ...base, grossMarginPct: 70 }, null, "2026-11-20").business;
+  assert.equal(wide.marginShort, false);
+  assert.equal(isMarginShort(wide), false);
+  assert.notEqual(wide.suggestion.optionId, "gastos");
+  // Mercado de bairro que informa margem alta deixa de ser tratado como margem curta.
+  const market = buildCustomBusiness({ ...base, segment: "Mercado de bairro", grossMarginPct: 60 }, null, "2026-11-20").business;
+  assert.equal(isMarginShort(market), false);
+  // Exemplos (sem o campo) mantêm o perfil do segmento.
+  assert.equal(isMarginShort(businesses.find((b) => b.id === "mercado")!), true);
+  assert.equal(isMarginShort(businesses.find((b) => b.id === "bar")!), false);
+});
+
+test("Faixa de incerteza: mesmos estágios de histórico do servidor (resolve_cold_start_stage)", async () => {
+  const { coldStartDispersion } = await import("../src/lib/customBusiness.ts");
+  assert.equal(coldStartDispersion(undefined, "Mais de 2 anos"), 1.45, "sem histórico = 14 dias");
+  assert.equal(coldStartDispersion(0, "Mais de 2 anos"), 1.45);
+  assert.equal(coldStartDispersion(14, "Mais de 2 anos"), 1.45);
+  assert.equal(coldStartDispersion(15, "Mais de 2 anos"), 1.12);
+  assert.equal(coldStartDispersion(89, "De 6 meses a 2 anos"), 1.12);
+  assert.equal(coldStartDispersion(90, "Mais de 2 anos"), 0.9);
+  assert.equal(coldStartDispersion(25, "Menos de 6 meses"), 1.45, "menos de 6 meses e < 30 dias: estágio inicial");
+  assert.equal(coldStartDispersion(45, "Menos de 6 meses"), 1.12);
+  // Mais histórico, faixa mais estreita.
+  const width = (historyDays?: number) => {
+    const b = buildCustomBusiness({ name: "F", segment: "Alimentação", tenure: "Mais de 2 anos", source: "manual" as never,
+      bills: [], initialBalance: 5000, monthlySales: 30000, historyDays }, null, "2026-11-20").business.forecast;
+    return b[30].upper - b[30].lower;
+  };
+  assert.ok(width(undefined) > width(60) && width(60) > width(200));
+});
